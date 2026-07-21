@@ -25,8 +25,18 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build debug APK
+      - name: Decode signing keystore
         working-directory: practice-android
+        run: echo "${{ secrets.SIGNING_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
+
+      - name: Build debug APK (signed, versioned for in-place updates)
+        working-directory: practice-android
+        env:
+          SIGNING_KEYSTORE_PATH: release.keystore
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          APP_VERSION_CODE: ${{ github.run_number }}
         run: gradle assembleDebug --stacktrace
 
       - name: Upload APK
