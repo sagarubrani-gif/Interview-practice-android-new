@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// versionCode must strictly increase between builds for Android to treat an install as an
+// update rather than requiring uninstall. CI passes the GitHub Actions run number in; falls
+// back to 1 for local builds outside CI.
+val ciVersionCode = (System.getenv("APP_VERSION_CODE") ?: "1").toIntOrNull() ?: 1
+
 android {
     namespace = "com.example.practiceapp"
     compileSdk = 34
@@ -12,8 +17,28 @@ android {
         applicationId = "com.example.practiceapp"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = ciVersionCode
+        versionName = "1.$ciVersionCode"
+    }
+
+    // Only configured when the signing secrets are present (i.e. in CI). Local builds without
+    // these env vars fall back to the default auto-generated debug key, same as before.
+    val keystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
+    val keystorePassword = System.getenv("SIGNING_KEYSTORE_PASSWORD")
+    val keyAlias = System.getenv("SIGNING_KEY_ALIAS")
+    val keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+    val hasStableSigning = !keystorePath.isNullOrBlank() && !keystorePassword.isNullOrBlank() &&
+        !keyAlias.isNullOrBlank() && !keyPassword.isNullOrBlank()
+
+    signingConfigs {
+        if (hasStableSigning) {
+            create("stable") {
+                storeFile = file(keystorePath!!)
+                storePassword = keystorePassword
+                this.keyAlias = keyAlias
+                this.keyPassword = keyPassword
+            }
+        }
     }
 
     buildFeatures {
@@ -32,6 +57,9 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
+            if (hasStableSigning) {
+                signingConfig = signingConfigs.getByName("stable")
+            }
         }
     }
     packaging {
