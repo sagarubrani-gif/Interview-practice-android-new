@@ -63,6 +63,21 @@ private fun buildSystemPrompt(s: Session): String {
     return "You are a live practice-conversation partner helping the user rehearse (e.g. mock interview practice). Structure responses clearly. $fieldGuide $lengthGuide$contextBlock$custom".trim()
 }
 
+/**
+ * Rough word-overlap ratio: what fraction of the words in `spoken` also appear in `answer`.
+ * Used to detect "the person is reading the AI's last answer back out loud" so the mic
+ * doesn't treat that as a brand new question and re-trigger a response.
+ */
+private const val ECHO_SIMILARITY_THRESHOLD = 0.6
+
+private fun wordOverlapRatio(spoken: String, answer: String): Double {
+    val spokenWords = spoken.lowercase().split(Regex("\\W+")).filter { it.isNotBlank() }.toSet()
+    val answerWords = answer.lowercase().split(Regex("\\W+")).filter { it.isNotBlank() }.toSet()
+    if (spokenWords.isEmpty() || answerWords.isEmpty()) return 0.0
+    val overlap = spokenWords.intersect(answerWords).size
+    return overlap.toDouble() / spokenWords.size.toDouble()
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(nav: NavHostController, sessionId: String) {
@@ -113,6 +128,14 @@ fun ChatScreen(nav: NavHostController, sessionId: String) {
         }
     }
 
+    /** Mic hands us finalized speech here; filters out "reading the last answer back" before treating it as a new question. */
+    fun handleSpokenText(text: String) {
+        val lastAnswer = messages.lastOrNull { it.role == "assistant" }?.content
+        val isLikelyEcho = lastAnswer != null && lastAnswer.isNotBlank() &&
+            wordOverlapRatio(text, lastAnswer) >= ECHO_SIMILARITY_THRESHOLD
+        if (!isLikelyEcho) sendMessage(text)
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -137,7 +160,7 @@ fun ChatScreen(nav: NavHostController, sessionId: String) {
                         if (!listening) {
                             listening = true
                             speechManager.start { event ->
-                                if (event is SpeechEvent.Final) sendMessage(event.text)
+                                if (event is SpeechEvent.Final) handleSpokenText(event.text)
                             }
                         } else {
                             listening = false
