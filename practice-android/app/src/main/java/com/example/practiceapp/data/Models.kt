@@ -1,0 +1,24 @@
+package com.example.practiceapp.data
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class ChatMessage(
+    val role: String, // "user" or "assistant"
+    val content: String,
+    val ts: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class Session(
+    val id: String,
+    var title: String,
+    var field: String = "general",       // tech / finance / healthcare / general / custom
+    var length: String = "short",        // short / long
+    var instructions: String = "",       // custom instruction, applies to whole conversation
+    var context: String = "",            // pasted job description / resume text
+    var messages: MutableList<ChatMessage> = mutableListOf(),
+    var feedback: String? = null,
+    var createdAt: Long = System.currentTimeMillis(),
+    var updatedAt: Long = System.currentTimeMillis()
+)
