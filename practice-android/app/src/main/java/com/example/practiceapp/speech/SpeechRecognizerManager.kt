@@ -2,6 +2,7 @@ package com.example.practiceapp.speech
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -13,15 +14,18 @@ sealed class SpeechEvent {
     data class Error(val code: Int) : SpeechEvent()
 }
 
-/**
- * Must be created and used on the main thread (Android requirement for SpeechRecognizer).
- * Uses EXTRA_PREFER_OFFLINE for on-device recognition where available -- faster, no network
- * round trip -- and auto-restarts itself after each result/error to behave like continuous
- * "always listening" rather than one-shot recognition.
- */
 class SpeechRecognizerManager(private val context: Context) {
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    private val audioManager by lazy { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+
+    private fun muteBeep() {
+        try { audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0) } catch (_: Exception) {}
+    }
+
+    private fun unmuteBeep() {
+        try { audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {}
+    }
 
     fun start(callback: (SpeechEvent) -> Unit) {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) return
@@ -40,11 +44,13 @@ class SpeechRecognizerManager(private val context: Context) {
                 override fun onEndOfSpeech() {}
 
                 override fun onError(error: Int) {
+                    unmuteBeep()
                     callback(SpeechEvent.Error(error))
                     if (listening) startInternal(callback)
                 }
 
                 override fun onResults(results: Bundle?) {
+                    unmuteBeep()
                     val text = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
@@ -69,6 +75,7 @@ class SpeechRecognizerManager(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
+        muteBeep()
         recognizer?.startListening(intent)
     }
 
@@ -77,5 +84,6 @@ class SpeechRecognizerManager(private val context: Context) {
         recognizer?.stopListening()
         recognizer?.destroy()
         recognizer = null
+        unmuteBeep()
     }
 }
