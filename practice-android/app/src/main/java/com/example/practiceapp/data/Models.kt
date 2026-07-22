@@ -13,10 +13,12 @@ data class ChatMessage(
 data class Session(
     val id: String,
     var title: String,
-    var field: String = "general",       // tech / finance / healthcare / general / custom
+    var topic: String = "",              // free-text topic, e.g. "React", "Cardiology", anything
     var length: String = "short",        // short / long
     var instructions: String = "",       // custom instruction, applies to whole conversation
     var context: String = "",            // pasted job description / resume text
+    var autoAnswer: Boolean = true,       // true: auto-detect + auto-answer. false: manual "Answer now"
+    var showTranscript: Boolean = false,  // show a running transcript of recognized speech
     var messages: MutableList<ChatMessage> = mutableListOf(),
     var feedback: String? = null,
     var createdAt: Long = System.currentTimeMillis(),
