@@ -1,17 +1,27 @@
 package com.example.practiceapp.ui.screens
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Mic
@@ -30,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
@@ -57,17 +69,13 @@ private fun buildSystemPrompt(s: Session): String {
         "Give thorough, well-structured answers using the STAR method (Situation, Task, Action, Result) with clear sections. Be specific and concrete."
     else
         "Give concise, well-organized answers, 3-5 sentences or a short bullet list. Be specific and concrete, avoid filler."
-    val fieldGuide = if (s.field.isNotBlank() && s.field != "general") "Tailor answers to the ${s.field} field/domain." else ""
+    val topicGuide = if (s.topic.isNotBlank()) "Tailor answers to this topic/domain: ${s.topic}." else ""
     val contextBlock = if (s.context.isNotBlank()) "\n\nContext provided by the user (job description / resume):\n${s.context}" else ""
     val custom = if (s.instructions.isNotBlank()) "\n\nAdditional instructions from the user, apply throughout: ${s.instructions}" else ""
-    return "You are a live practice-conversation partner helping the user rehearse (e.g. mock interview practice). Structure responses clearly. $fieldGuide $lengthGuide$contextBlock$custom".trim()
+    return "You are a live practice-conversation partner helping the user rehearse. Structure responses clearly. $topicGuide $lengthGuide$contextBlock$custom".trim()
 }
 
-/**
- * Rough word-overlap ratio: what fraction of the words in `spoken` also appear in `answer`.
- * Used to detect "the person is reading the AI's last answer back out loud" so the mic
- * doesn't treat that as a brand new question and re-trigger a response.
- */
+/** Rough word-overlap ratio, used to detect "reading the AI's last answer back" so the mic doesn't re-trigger on it. */
 private const val ECHO_SIMILARITY_THRESHOLD = 0.6
 
 private fun wordOverlapRatio(spoken: String, answer: String): Double {
@@ -93,12 +101,20 @@ fun ChatScreen(nav: NavHostController, sessionId: String) {
         return
     }
     val messages = remember { session.messages.toMutableStateList() }
+    val transcriptLines = remember { mutableStateOf(listOf<String>()) }
 
     var listening by remember { mutableStateOf(false) }
     var manualText by remember { mutableStateOf("") }
     var streamingText by remember { mutableStateOf<String?>(null) }
     var infoText by remember { mutableStateOf<String?>(null) }
+    var pendingSpeech by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+
+    // Auto-scroll to the latest message whenever the list grows or streaming updates -- no manual scrolling needed.
+    LaunchedEffect(messages.size, streamingText) {
+        val lastIndex = messages.size - (if (streamingText != null) 0 else 1)
+        if (lastIndex >= 0) listState.animateScrollToItem(lastIndex.coerceAtLeast(0))
+    }
 
     fun persist() {
         session.messages = messages.toMutableList()
@@ -115,7 +131,7 @@ fun ChatScreen(nav: NavHostController, sessionId: String) {
             try {
                 orchestrator.streamAnswer(buildSystemPrompt(session), history).collect { event ->
                     when (event) {
-                        is StreamEvent.Provider -> { /* could show a small "answering via X" badge here */ }
+                        is StreamEvent.Provider -> {}
                         is StreamEvent.Chunk -> streamingText = (streamingText ?: "") + event.text
                         is StreamEvent.Error -> streamingText = "[Error: ${event.message}]"
                     }
@@ -128,12 +144,19 @@ fun ChatScreen(nav: NavHostController, sessionId: String) {
         }
     }
 
-    /** Mic hands us finalized speech here; filters out "reading the last answer back" before treating it as a new question. */
+    /** Mic hands finalized speech here. Behavior depends on the Auto-answer setting. */
     fun handleSpokenText(text: String) {
-        val lastAnswer = messages.lastOrNull { it.role == "assistant" }?.content
-        val isLikelyEcho = lastAnswer != null && lastAnswer.isNotBlank() &&
-            wordOverlapRatio(text, lastAnswer) >= ECHO_SIMILARITY_THRESHOLD
-        if (!isLikelyEcho) sendMessage(text)
+        if (session.showTranscript) {
+            transcriptLines.value = transcriptLines.value + text
+        }
+        if (session.autoAnswer) {
+            val lastAnswer = messages.lastOrNull { it.role == "assistant" }?.content
+            val isLikelyEcho = lastAnswer != null && lastAnswer.isNotBlank() &&
+                wordOverlapRatio(text, lastAnswer) >= ECHO_SIMILARITY_THRESHOLD
+            if (!isLikelyEcho) sendMessage(text)
+        } else {
+            pendingSpeech = (pendingSpeech + " " + text).trim()
+        }
     }
 
     Scaffold(
@@ -152,50 +175,70 @@ fun ChatScreen(nav: NavHostController, sessionId: String) {
         },
         bottomBar = {
             Surface(tonalElevation = 3.dp) {
-                Row(
-                    Modifier.fillMaxWidth().padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = {
-                        if (!listening) {
-                            listening = true
-                            speechManager.start { event ->
-                                if (event is SpeechEvent.Final) handleSpokenText(event.text)
-                            }
-                        } else {
-                            listening = false
-                            speechManager.stop()
-                        }
-                    }) {
-                        Icon(
-                            if (listening) Icons.Filled.MicOff else Icons.Filled.Mic,
-                            contentDescription = "Toggle mic",
-                            tint = if (listening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                    if (session.showTranscript && transcriptLines.value.isNotEmpty()) {
+                        Text(
+                            transcriptLines.value.takeLast(3).joinToString("\n") { "Speaker: $it" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp)
                         )
                     }
-                    OutlinedTextField(
-                        value = manualText,
-                        onValueChange = { manualText = it },
-                        modifier = Modifier.weight(1f),
-                        placeholder = { Text("Or type here...") },
-                        singleLine = true
-                    )
-                    IconButton(onClick = {
-                        if (manualText.isNotBlank()) { sendMessage(manualText); manualText = "" }
-                    }) {
-                        Icon(Icons.Filled.Send, contentDescription = "Send")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = {
+                            if (!listening) {
+                                listening = true
+                                speechManager.start { event ->
+                                    if (event is SpeechEvent.Final) handleSpokenText(event.text)
+                                }
+                            } else {
+                                listening = false
+                                speechManager.stop()
+                            }
+                        }) {
+                            Icon(
+                                if (listening) Icons.Filled.MicOff else Icons.Filled.Mic,
+                                contentDescription = "Toggle mic",
+                                tint = if (listening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (!session.autoAnswer) {
+                            OutlinedButton(onClick = {
+                                if (pendingSpeech.isNotBlank()) {
+                                    sendMessage(pendingSpeech)
+                                    pendingSpeech = ""
+                                }
+                            }) { Text("Answer now") }
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        OutlinedTextField(
+                            value = manualText,
+                            onValueChange = { manualText = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("Or type here...") },
+                            singleLine = true
+                        )
+                        IconButton(onClick = {
+                            if (manualText.isNotBlank()) { sendMessage(manualText); manualText = "" }
+                        }) {
+                            Icon(Icons.Filled.Send, contentDescription = "Send")
+                        }
                     }
                 }
             }
         }
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
+            if (listening && messages.isEmpty()) {
+                ListeningIndicator()
+            }
+
             Row(Modifier.padding(8.dp)) {
                 OutlinedButton(onClick = {
                     scope.launch {
                         try {
                             val q = orchestrator.callOnce(
-                                "Generate 8 tailored practice questions based on this context, field: ${session.field}. Return a plain numbered list, nothing else.",
+                                "Generate 8 tailored practice questions based on this context, topic: ${session.topic}. Return a plain numbered list, nothing else.",
                                 listOf(ChatTurn("user", session.context.ifBlank { "General practice questions." }))
                             )
                             infoText = "Suggested questions:\n\n$q"
@@ -237,6 +280,38 @@ fun ChatScreen(nav: NavHostController, sessionId: String) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ListeningIndicator() {
+    val transition = rememberInfiniteTransition(label = "pulse")
+    val scaleAnim by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(animation = tween(1000), repeatMode = RepeatMode.Reverse),
+        label = "pulseScale"
+    )
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier
+                .size(120.dp)
+                .scale(scaleAnim)
+                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Filled.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Listening...", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "I'll detect questions and help you answer.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
