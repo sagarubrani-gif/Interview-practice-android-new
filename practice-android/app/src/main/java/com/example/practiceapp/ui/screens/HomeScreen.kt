@@ -80,7 +80,9 @@ fun HomeScreen(nav: NavHostController) {
                         Column(Modifier.padding(16.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(s.title, style = MaterialTheme.typography.titleMedium)
-                                AssistChip(onClick = {}, label = { Text(s.field) })
+                                if (s.topic.isNotBlank()) {
+                                    AssistChip(onClick = {}, label = { Text(s.topic) })
+                                }
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
