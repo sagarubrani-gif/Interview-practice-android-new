@@ -1,5 +1,6 @@
 package com.example.practiceapp.ui.screens
 
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -50,6 +51,7 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
@@ -63,6 +65,7 @@ import com.example.practiceapp.network.StreamEvent
 import com.example.practiceapp.speech.SpeechEvent
 import com.example.practiceapp.speech.SpeechRecognizerManager
 import kotlinx.coroutines.launch
+import kotlin.math.sin
 
 private fun buildSystemPrompt(s: Session): String {
     val lengthGuide = if (s.length == "long")
@@ -283,15 +286,31 @@ fun ChatScreen(nav: NavHostController, sessionId: String) {
     }
 }
 
+private val dotColors = listOf(
+    Color(0xFF7C93F5),
+    Color(0xFFE05A5A),
+    Color(0xFFE0B33D),
+    Color(0xFF4FBF8F)
+)
+
 @Composable
 private fun ListeningIndicator() {
-    val transition = rememberInfiniteTransition(label = "pulse")
-    val scaleAnim by transition.animateFloat(
+    val pulseTransition = rememberInfiniteTransition(label = "pulse")
+    val scaleAnim by pulseTransition.animateFloat(
         initialValue = 1f,
         targetValue = 1.15f,
         animationSpec = infiniteRepeatable(animation = tween(1000), repeatMode = RepeatMode.Reverse),
         label = "pulseScale"
     )
+
+    val dotTransition = rememberInfiniteTransition(label = "dots")
+    val t by dotTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(1200, easing = LinearEasing)),
+        label = "dotPhase"
+    )
+
     Column(
         Modifier.fillMaxWidth().padding(vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -303,7 +322,18 @@ private fun ListeningIndicator() {
                 .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Filled.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+                dotColors.forEachIndexed { i, color ->
+                    val phase = (t + i * 0.15f) % 1f
+                    val bounce = sin(phase * 2 * Math.PI).toFloat().coerceAtLeast(0f)
+                    Box(
+                        Modifier
+                            .size(9.dp)
+                            .padding(bottom = (bounce * 10).dp)
+                            .background(color, CircleShape)
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(16.dp))
         Text("Listening...", style = MaterialTheme.typography.titleMedium)
