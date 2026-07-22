@@ -8,19 +8,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -34,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.example.practiceapp.data.SessionRepository
 
+private val quickTopics = listOf("Tech", "Finance", "Healthcare", "Sales", "Marketing")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewSessionScreen(nav: NavHostController) {
@@ -41,12 +46,12 @@ fun NewSessionScreen(nav: NavHostController) {
     val repo = remember { SessionRepository(context) }
 
     var title by remember { mutableStateOf("") }
-    var field by remember { mutableStateOf("general") }
+    var topic by remember { mutableStateOf("") }
     var length by remember { mutableStateOf("short") }
     var contextText by remember { mutableStateOf("") }
     var instructions by remember { mutableStateOf("") }
-    var fieldMenuExpanded by remember { mutableStateOf(false) }
-    val fields = listOf("general", "tech", "finance", "healthcare", "custom")
+    var autoAnswer by remember { mutableStateOf(true) }
+    var showTranscript by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -71,54 +76,96 @@ fun NewSessionScreen(nav: NavHostController) {
                 value = title, onValueChange = { title = it },
                 label = { Text("Title") }, modifier = Modifier.fillMaxWidth()
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
 
-            ExposedDropdownMenuBox(expanded = fieldMenuExpanded, onExpandedChange = { fieldMenuExpanded = it }) {
-                OutlinedTextField(
-                    value = field, onValueChange = {}, readOnly = true,
-                    label = { Text("Field") },
-                    modifier = Modifier.fillMaxWidth().menuAnchor()
-                )
-                ExposedDropdownMenu(
-                    expanded = fieldMenuExpanded,
-                    onDismissRequest = { fieldMenuExpanded = false }
-                ) {
-                    fields.forEach { f ->
-                        DropdownMenuItem(text = { Text(f) }, onClick = { field = f; fieldMenuExpanded = false })
-                    }
+            Text("Topic", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = topic, onValueChange = { topic = it },
+                placeholder = { Text("e.g. React, Cardiology, Cold calling...") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            LazyRow {
+                items(quickTopics) { t ->
+                    FilterChip(
+                        selected = topic == t,
+                        onClick = { topic = t },
+                        label = { Text(t) },
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
                 }
             }
-            Spacer(Modifier.height(12.dp))
-
-            Row {
-                FilterChip(selected = length == "short", onClick = { length = "short" }, label = { Text("Short") })
-                Spacer(Modifier.width(8.dp))
-                FilterChip(selected = length == "long", onClick = { length = "long" }, label = { Text("Long / STAR") })
-            }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
 
             OutlinedTextField(
                 value = contextText, onValueChange = { contextText = it },
-                label = { Text("Job description / resume (optional)") },
+                label = { Text("Job description / context (optional)") },
                 modifier = Modifier.fillMaxWidth().height(120.dp)
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
 
             OutlinedTextField(
                 value = instructions, onValueChange = { instructions = it },
                 label = { Text("Custom instructions (optional)") },
                 modifier = Modifier.fillMaxWidth().height(90.dp)
             )
+            Spacer(Modifier.height(16.dp))
+
+            Text("Answer Length", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+            Row {
+                FilterChip(selected = length == "short", onClick = { length = "short" }, label = { Text("Short") })
+                Spacer(Modifier.width(8.dp))
+                FilterChip(selected = length == "long", onClick = { length = "long" }, label = { Text("Long / STAR") })
+            }
             Spacer(Modifier.height(20.dp))
+
+            Text("Session Settings", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Auto-answer")
+                            Text(
+                                "On: detects questions and answers automatically. Off: shows an Answer Now button.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = autoAnswer, onCheckedChange = { autoAnswer = it })
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Show transcript")
+                            Text(
+                                "Displays a running transcript of recognized speech during the session.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = showTranscript, onCheckedChange = { showTranscript = it })
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
 
             Button(
                 onClick = {
-                    val session = repo.create(title, field, length, instructions, contextText)
+                    val session = repo.create(title, topic, length, instructions, contextText, autoAnswer, showTranscript)
                     nav.navigate("session/${session.id}") { popUpTo("home") }
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Create session")
+                Text("Start")
             }
         }
     }
