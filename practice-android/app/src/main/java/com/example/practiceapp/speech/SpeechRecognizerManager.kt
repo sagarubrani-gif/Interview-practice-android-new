@@ -19,12 +19,24 @@ class SpeechRecognizerManager(private val context: Context) {
     private var listening = false
     private val audioManager by lazy { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
+    // Muting several candidate streams since the recognizer beep's actual stream varies by
+    // device/OEM (commonly STREAM_MUSIC, but sometimes STREAM_NOTIFICATION or STREAM_SYSTEM).
+    private val streamsToMute = intArrayOf(
+        AudioManager.STREAM_MUSIC,
+        AudioManager.STREAM_NOTIFICATION,
+        AudioManager.STREAM_SYSTEM
+    )
+
     private fun muteBeep() {
-        try { audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0) } catch (_: Exception) {}
+        for (stream in streamsToMute) {
+            try { audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0) } catch (_: Exception) {}
+        }
     }
 
     private fun unmuteBeep() {
-        try { audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {}
+        for (stream in streamsToMute) {
+            try { audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {}
+        }
     }
 
     fun start(callback: (SpeechEvent) -> Unit) {
