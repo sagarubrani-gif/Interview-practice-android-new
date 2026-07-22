@@ -7,18 +7,21 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val Purple = Color(0xFF9333EA)
-private val DarkBg = Color(0xFF0D1117)
-private val DarkSurface = Color(0xFF161B22)
+private val AccentBlue = Color(0xFF7C93F5)
+private val DarkBg = Color(0xFF0B0D12)
+private val DarkSurface = Color(0xFF15181F)
+private val DarkSurfaceVariant = Color(0xFF1D212B)
 
 private val DarkColors = darkColorScheme(
-    primary = Purple,
+    primary = AccentBlue,
     background = DarkBg,
     surface = DarkSurface,
+    surfaceVariant = DarkSurfaceVariant,
+    primaryContainer = Color(0xFF2A3457),
 )
 
 private val LightColors = lightColorScheme(
-    primary = Purple,
+    primary = AccentBlue,
 )
 
 @Composable
