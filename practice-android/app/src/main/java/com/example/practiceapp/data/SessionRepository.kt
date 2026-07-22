@@ -23,14 +23,24 @@ class SessionRepository(private val context: Context) {
         file.writeText(json.encodeToString(sessions))
     }
 
-    fun create(title: String, field: String, length: String, instructions: String, context: String): Session {
+    fun create(
+        title: String,
+        topic: String,
+        length: String,
+        instructions: String,
+        context: String,
+        autoAnswer: Boolean,
+        showTranscript: Boolean
+    ): Session {
         val session = Session(
             id = UUID.randomUUID().toString(),
             title = title.ifBlank { "Untitled session" },
-            field = field,
+            topic = topic,
             length = length,
             instructions = instructions,
-            context = context
+            context = context,
+            autoAnswer = autoAnswer,
+            showTranscript = showTranscript
         )
         val all = loadAll()
         all.add(session)
