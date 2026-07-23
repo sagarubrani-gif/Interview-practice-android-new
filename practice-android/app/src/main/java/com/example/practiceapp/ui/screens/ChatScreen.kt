@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Mic
@@ -206,25 +207,31 @@ fun ChatScreen(nav: NavHostController, sessionId: String) {
                             )
                         }
                         if (!session.autoAnswer) {
-                            OutlinedButton(onClick = {
-                                if (pendingSpeech.isNotBlank()) {
-                                    sendMessage(pendingSpeech)
-                                    pendingSpeech = ""
-                                }
-                            }) { Text("Answer now") }
+                            OutlinedButton(
+                                onClick = {
+                                    if (pendingSpeech.isNotBlank()) {
+                                        sendMessage(pendingSpeech)
+                                        pendingSpeech = ""
+                                    }
+                                },
+                                shape = RoundedCornerShape(999.dp)
+                            ) { Text("Answer now") }
                             Spacer(Modifier.width(8.dp))
                         }
-                        OutlinedTextField(
-                            value = manualText,
-                            onValueChange = { manualText = it },
-                            modifier = Modifier.weight(1f),
-                            placeholder = { Text("Or type here...") },
-                            singleLine = true
-                        )
-                        IconButton(onClick = {
-                            if (manualText.isNotBlank()) { sendMessage(manualText); manualText = "" }
-                        }) {
-                            Icon(Icons.Filled.Send, contentDescription = "Send")
+                        if (session.showChatBox) {
+                            OutlinedTextField(
+                                value = manualText,
+                                onValueChange = { manualText = it },
+                                modifier = Modifier.weight(1f),
+                                placeholder = { Text("Or type here...") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(28.dp)
+                            )
+                            IconButton(onClick = {
+                                if (manualText.isNotBlank()) { sendMessage(manualText); manualText = "" }
+                            }) {
+                                Icon(Icons.Filled.Send, contentDescription = "Send")
+                            }
                         }
                     }
                 }
