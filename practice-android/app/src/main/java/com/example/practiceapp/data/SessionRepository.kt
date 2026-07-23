@@ -30,7 +30,8 @@ class SessionRepository(private val context: Context) {
         instructions: String,
         context: String,
         autoAnswer: Boolean,
-        showTranscript: Boolean
+        showTranscript: Boolean,
+        showChatBox: Boolean
     ): Session {
         val session = Session(
             id = UUID.randomUUID().toString(),
@@ -40,7 +41,8 @@ class SessionRepository(private val context: Context) {
             instructions = instructions,
             context = context,
             autoAnswer = autoAnswer,
-            showTranscript = showTranscript
+            showTranscript = showTranscript,
+            showChatBox = showChatBox
         )
         val all = loadAll()
         all.add(session)
