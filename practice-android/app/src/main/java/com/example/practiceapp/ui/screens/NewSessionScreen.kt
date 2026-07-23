@@ -52,6 +52,7 @@ fun NewSessionScreen(nav: NavHostController) {
     var instructions by remember { mutableStateOf("") }
     var autoAnswer by remember { mutableStateOf(true) }
     var showTranscript by remember { mutableStateOf(false) }
+    var showChatBox by remember { mutableStateOf(true) }
 
     Scaffold(
         topBar = {
@@ -154,13 +155,28 @@ fun NewSessionScreen(nav: NavHostController) {
                         }
                         Switch(checked = showTranscript, onCheckedChange = { showTranscript = it })
                     }
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Show chat box")
+                            Text(
+                                "Off: hides the manual type-here input, leaving just the mic and Answer Now.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = showChatBox, onCheckedChange = { showChatBox = it })
+                    }
                 }
             }
             Spacer(Modifier.height(24.dp))
 
             Button(
                 onClick = {
-                    val session = repo.create(title, topic, length, instructions, contextText, autoAnswer, showTranscript)
+                    val session = repo.create(title, topic, length, instructions, contextText, autoAnswer, showTranscript, showChatBox)
                     nav.navigate("session/${session.id}") { popUpTo("home") }
                 },
                 modifier = Modifier.fillMaxWidth()
