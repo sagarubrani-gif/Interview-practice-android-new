@@ -19,6 +19,7 @@ data class Session(
     var context: String = "",            // pasted job description / resume text
     var autoAnswer: Boolean = true,       // true: auto-detect + auto-answer. false: manual "Answer now"
     var showTranscript: Boolean = false,  // show a running transcript of recognized speech
+    var showChatBox: Boolean = true,      // false: hide the manual "type here" input + send button
     var messages: MutableList<ChatMessage> = mutableListOf(),
     var feedback: String? = null,
     var createdAt: Long = System.currentTimeMillis(),
