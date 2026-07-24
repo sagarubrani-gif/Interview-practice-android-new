@@ -54,6 +54,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.example.practiceapp.data.ApiKeyStore
@@ -88,6 +92,47 @@ private fun wordOverlapRatio(spoken: String, answer: String): Double {
     if (spokenWords.isEmpty() || answerWords.isEmpty()) return 0.0
     val overlap = spokenWords.intersect(answerWords).size
     return overlap.toDouble() / spokenWords.size.toDouble()
+}
+
+// ---- Minimal markdown rendering: bold (**text**), bullet lines, and #/##/### headers ----
+
+private fun AnnotatedString.Builder.appendWithBold(text: String) {
+    val regex = Regex("\\*\\*(.+?)\\*\\*")
+    var lastIndex = 0
+    for (match in regex.findAll(text)) {
+        append(text.substring(lastIndex, match.range.first))
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+            append(match.groupValues[1])
+        }
+        lastIndex = match.range.last + 1
+    }
+    append(text.substring(lastIndex))
+}
+
+private fun parseMarkdown(raw: String): AnnotatedString = buildAnnotatedString {
+    val lines = raw.split("\n")
+    lines.forEachIndexed { index, line ->
+        val headerMatch = Regex("^(#{1,3})\\s+(.*)").find(line)
+        val bulletMatch = Regex("^\\s*[-*]\\s+(.*)").find(line)
+        when {
+            headerMatch != null -> {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                    appendWithBold(headerMatch.groupValues[2])
+                }
+            }
+            bulletMatch != null -> {
+                append("• ")
+                appendWithBold(bulletMatch.groupValues[1])
+            }
+            else -> appendWithBold(line)
+        }
+        if (index != lines.lastIndex) append("\n")
+    }
+}
+
+@Composable
+private fun MarkdownText(text: String, modifier: Modifier = Modifier) {
+    Text(remember(text) { parseMarkdown(text) }, modifier = modifier)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -276,7 +321,7 @@ fun ChatScreen(nav: NavHostController, sessionId: String) {
 
             infoText?.let {
                 Card(Modifier.fillMaxWidth().padding(8.dp)) {
-                    Text(it, Modifier.padding(12.dp))
+                    MarkdownText(it, Modifier.padding(12.dp))
                 }
             }
 
@@ -362,7 +407,7 @@ private fun MessageBubble(m: ChatMessage) {
             ),
             modifier = Modifier.padding(vertical = 4.dp).widthIn(max = 300.dp)
         ) {
-            Text(m.content, Modifier.padding(12.dp))
+            MarkdownText(m.content, Modifier.padding(12.dp))
         }
     }
 }
