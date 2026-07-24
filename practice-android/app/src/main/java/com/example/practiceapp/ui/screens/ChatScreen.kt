@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Send
@@ -158,6 +160,7 @@ fun ChatScreen(nav: NavHostController, sessionId: String) {
     var streamingText by remember { mutableStateOf<String?>(null) }
     var infoText by remember { mutableStateOf<String?>(null) }
     var pendingSpeech by remember { mutableStateOf("") }
+    var transcriptExpanded by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     // Auto-scroll to the latest message whenever the list grows or streaming updates -- no manual scrolling needed.
@@ -227,31 +230,52 @@ fun ChatScreen(nav: NavHostController, sessionId: String) {
             Surface(tonalElevation = 3.dp) {
                 Column(Modifier.fillMaxWidth().padding(8.dp)) {
                     if (session.showTranscript && transcriptLines.value.isNotEmpty()) {
-                        Text(
-                            transcriptLines.value.takeLast(3).joinToString("\n") { "Speaker: $it" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (transcriptExpanded)
+                                    transcriptLines.value.joinToString("\n") { "Speaker: $it" }
+                                else
+                                    "Speaker: ${transcriptLines.value.last()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { transcriptExpanded = !transcriptExpanded }) {
+                                Icon(
+                                    if (transcriptExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = "Expand transcript"
+                                )
+                            }
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = {
-                            if (!listening) {
-                                listening = true
-                                speechManager.start { event ->
-                                    if (event is SpeechEvent.Final) handleSpokenText(event.text)
+                        OutlinedButton(
+                            onClick = {
+                                if (!listening) {
+                                    listening = true
+                                    speechManager.start { event ->
+                                        if (event is SpeechEvent.Final) handleSpokenText(event.text)
+                                    }
+                                } else {
+                                    listening = false
+                                    speechManager.stop()
                                 }
-                            } else {
-                                listening = false
-                                speechManager.stop()
-                            }
-                        }) {
+                            },
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
                             Icon(
                                 if (listening) Icons.Filled.MicOff else Icons.Filled.Mic,
-                                contentDescription = "Toggle mic",
+                                contentDescription = null,
                                 tint = if (listening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                             )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (listening) "Stop" else "Start")
                         }
+                        Spacer(Modifier.width(8.dp))
                         if (!session.autoAnswer) {
                             OutlinedButton(
                                 onClick = {
@@ -285,8 +309,8 @@ fun ChatScreen(nav: NavHostController, sessionId: String) {
         }
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            if (listening && messages.isEmpty()) {
-                ListeningIndicator()
+            if (messages.isEmpty()) {
+                ListeningIndicator(listening = listening)
             }
 
             Row(Modifier.padding(8.dp)) {
@@ -346,8 +370,9 @@ private val dotColors = listOf(
     Color(0xFF4FBF8F)
 )
 
+/** Persists whenever there are no messages yet, whether currently listening or stopped -- only the animation/status text changes. */
 @Composable
-private fun ListeningIndicator() {
+private fun ListeningIndicator(listening: Boolean) {
     val pulseTransition = rememberInfiniteTransition(label = "pulse")
     val scaleAnim by pulseTransition.animateFloat(
         initialValue = 1f,
@@ -371,27 +396,34 @@ private fun ListeningIndicator() {
         Box(
             Modifier
                 .size(120.dp)
-                .scale(scaleAnim)
+                .scale(if (listening) scaleAnim else 1f)
                 .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
-                dotColors.forEachIndexed { i, color ->
-                    val phase = (t + i * 0.15f) % 1f
-                    val bounce = sin(phase * 2 * Math.PI).toFloat().coerceAtLeast(0f)
-                    Box(
-                        Modifier
-                            .size(9.dp)
-                            .padding(bottom = (bounce * 10).dp)
-                            .background(color, CircleShape)
-                    )
+            if (listening) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+                    dotColors.forEachIndexed { i, color ->
+                        val phase = (t + i * 0.15f) % 1f
+                        val bounce = sin(phase * 2 * Math.PI).toFloat().coerceAtLeast(0f)
+                        Box(
+                            Modifier
+                                .size(9.dp)
+                                .padding(bottom = (bounce * 10).dp)
+                                .background(color, CircleShape)
+                        )
+                    }
                 }
+            } else {
+                Icon(Icons.Filled.MicOff, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.height(16.dp))
-        Text("Listening...", style = MaterialTheme.typography.titleMedium)
         Text(
-            "I'll detect questions and help you answer.",
+            if (listening) "Listening for questions..." else "Stopped",
+            style = MaterialTheme.typography.titleMedium
+        )
+        Text(
+            if (listening) "I'll detect questions and help you answer." else "Tap Start when you're ready.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
