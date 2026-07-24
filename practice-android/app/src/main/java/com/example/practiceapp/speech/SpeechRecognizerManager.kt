@@ -2,6 +2,8 @@ package com.example.practiceapp.speech
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -14,34 +16,41 @@ sealed class SpeechEvent {
     data class Error(val code: Int) : SpeechEvent()
 }
 
+/**
+ * Requests exclusive audio focus for the duration of listening. This is the standard technique
+ * voice apps use to suppress other audio (including the recognizer's own beep, which is played
+ * by a separate system process, not our app) -- the OS enforces it directly rather than us
+ * guessing which volume stream the beep happens to be on.
+ */
 class SpeechRecognizerManager(private val context: Context) {
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
     private val audioManager by lazy { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
-    // Muting several candidate streams since the recognizer beep's actual stream varies by
-    // device/OEM (commonly STREAM_MUSIC, but sometimes STREAM_NOTIFICATION or STREAM_SYSTEM).
-    private val streamsToMute = intArrayOf(
-        AudioManager.STREAM_MUSIC,
-        AudioManager.STREAM_NOTIFICATION,
-        AudioManager.STREAM_SYSTEM
-    )
-
-    private fun muteBeep() {
-        for (stream in streamsToMute) {
-            try { audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0) } catch (_: Exception) {}
-        }
+    private val focusRequest: AudioFocusRequest by lazy {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setOnAudioFocusChangeListener { }
+            .build()
     }
 
-    private fun unmuteBeep() {
-        for (stream in streamsToMute) {
-            try { audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {}
-        }
+    private fun requestFocus() {
+        try { audioManager.requestAudioFocus(focusRequest) } catch (_: Exception) {}
+    }
+
+    private fun abandonFocus() {
+        try { audioManager.abandonAudioFocusRequest(focusRequest) } catch (_: Exception) {}
     }
 
     fun start(callback: (SpeechEvent) -> Unit) {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) return
         listening = true
+        requestFocus()
         startInternal(callback)
     }
 
@@ -56,13 +65,11 @@ class SpeechRecognizerManager(private val context: Context) {
                 override fun onEndOfSpeech() {}
 
                 override fun onError(error: Int) {
-                    unmuteBeep()
                     callback(SpeechEvent.Error(error))
                     if (listening) startInternal(callback)
                 }
 
                 override fun onResults(results: Bundle?) {
-                    unmuteBeep()
                     val text = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
@@ -87,7 +94,6 @@ class SpeechRecognizerManager(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
-        muteBeep()
         recognizer?.startListening(intent)
     }
 
@@ -96,6 +102,6 @@ class SpeechRecognizerManager(private val context: Context) {
         recognizer?.stopListening()
         recognizer?.destroy()
         recognizer = null
-        unmuteBeep()
+        abandonFocus()
     }
 }
