@@ -23,24 +23,23 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.9'
 
       - name: Decode signing keystore
-        working-directory: practice-android/app
+        working-directory: app
         run: echo "${{ secrets.SIGNING_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
 
       - name: Build debug APK (signed, versioned for in-place updates)
-        working-directory: practice-android
         env:
           SIGNING_KEYSTORE_PATH: release.keystore
           SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
           APP_VERSION_CODE: ${{ github.run_number }}
-        run: gradle assembleDebug --stacktrace
+        run: gradle :app:assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: interview-practice-debug-apk
-          path: practice-android/app/build/outputs/apk/debug/app-debug.apk
+          name: interview-hammer-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
