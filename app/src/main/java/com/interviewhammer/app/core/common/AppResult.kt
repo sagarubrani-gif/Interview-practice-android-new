@@ -1,0 +1,46 @@
+package com.interviewhammer.app.core.common
+
+/**
+ * Result wrapper used at repository and use-case boundaries. Keeping failures in the return type
+ * rather than as thrown exceptions means the UI layer has to handle them explicitly.
+ */
+sealed interface AppResult<out T> {
+
+    data class Success<out T>(val data: T) : AppResult<T>
+
+    data class Failure(val error: AppError) : AppResult<Nothing>
+
+    data object Loading : AppResult<Nothing>
+}
+
+/** Recoverable failures the UI is expected to render meaningfully. */
+sealed interface AppError {
+
+    /** No connectivity, DNS failure, timeout. */
+    data class Network(val cause: Throwable? = null) : AppError
+
+    /** Provider returned a non-2xx status. */
+    data class Http(val code: Int, val body: String? = null) : AppError
+
+    /** Provider rejected the credentials. */
+    data object Unauthorized : AppError
+
+    /** Provider is rate limited; [retryAfterSeconds] when the response supplied one. */
+    data class RateLimited(val retryAfterSeconds: Long? = null) : AppError
+
+    /** Response body could not be parsed into the expected shape. */
+    data class Serialization(val cause: Throwable? = null) : AppError
+
+    /** A required permission was denied by the user. */
+    data class PermissionDenied(val permission: String) : AppError
+
+    data class Unknown(val cause: Throwable? = null) : AppError
+}
+
+inline fun <T, R> AppResult<T>.map(transform: (T) -> R): AppResult<R> = when (this) {
+    is AppResult.Success -> AppResult.Success(transform(data))
+    is AppResult.Failure -> this
+    AppResult.Loading -> AppResult.Loading
+}
+
+fun <T> AppResult<T>.dataOrNull(): T? = (this as? AppResult.Success)?.data
