@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Speech bubble: a conversation, which is what the app is about. Pure line geometry so
+         the icon needs no rasterised assets at any density. -->
+    <path
+        android:fillColor="#FFB9C3FF"
+        android:pathData="M30,34 L78,34 L78,68 L52,68 L40,80 L40,68 L30,68 Z" />
+
+    <!-- Three dots read as an in-progress transcript. -->
+    <path
+        android:fillColor="#FF1B1D24"
+        android:pathData="M39,47 h7 v7 h-7 z M50,47 h7 v7 h-7 z M61,47 h7 v7 h-7 z" />
+
+</vector>
