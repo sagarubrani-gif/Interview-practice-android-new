@@ -13,11 +13,11 @@ plugins {
 val ciVersionCode = (System.getenv("APP_VERSION_CODE") ?: "1").toIntOrNull() ?: 1
 
 android {
-    namespace = "com.interviewhammer.app"
+    namespace = "com.interviewpractice.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.interviewhammer.app"
+        applicationId = "com.interviewpractice.app"
         minSdk = 26
         targetSdk = 35
         versionCode = ciVersionCode
