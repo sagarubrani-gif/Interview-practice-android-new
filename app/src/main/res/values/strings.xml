@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Interview Hammer</string>
+    <string name="app_name">Interview Practice</string>
     <string name="splash_tagline">Practice. Review. Improve.</string>
-    <string name="home_title">Interview Hammer</string>
+    <string name="home_title">Interview Practice</string>
     <string name="home_empty_title">No practice sessions yet</string>
     <string name="home_empty_body">Start a session to practice answering interview questions out loud and review AI feedback afterwards.</string>
     <string name="home_start_session">Start practice session</string>

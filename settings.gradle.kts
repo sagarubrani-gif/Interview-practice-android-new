@@ -14,6 +14,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "InterviewHammer"
+rootProject.name = "InterviewPractice"
 
 include(":app")

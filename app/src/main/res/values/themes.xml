@@ -3,13 +3,13 @@
 
     <!-- Brand colors used by the pre-Compose window background and the launcher icon.
          The full Compose color scheme lives in core/designsystem/Theme.kt. -->
-    <color name="ih_background">#FF0E0F13</color>
-    <color name="ih_launcher_background">#FF1B1D24</color>
+    <color name="ip_background">#FF0E0F13</color>
+    <color name="ip_launcher_background">#FF1B1D24</color>
 
     <!-- Dark-first base theme. Compose takes over immediately, so this only needs to cover
          the window background during cold start to avoid a white flash. -->
-    <style name="Theme.InterviewHammer" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/ih_background</item>
+    <style name="Theme.InterviewPractice" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ip_background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
