@@ -29,6 +29,9 @@ jobs:
         working-directory: app
         run: echo "${{ secrets.SIGNING_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
 
+      # Gradle buries Kotlin compiler errors ("e: file:...") above a long stack trace, which makes
+      # them hard to find in the web log viewer. The output is captured so that on failure each
+      # error can be re-emitted as a GitHub annotation, where it surfaces in the run summary.
       - name: Build debug APK (signed, versioned for in-place updates)
         env:
           SIGNING_KEYSTORE_PATH: release.keystore
@@ -36,7 +39,35 @@ jobs:
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
           APP_VERSION_CODE: ${{ github.run_number }}
-        run: gradle :app:assembleDebug --stacktrace
+        run: |
+          set +e
+          gradle :app:assembleDebug --stacktrace --console=plain 2>&1 | tee /tmp/build.log
+          status=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$status" -ne 0 ]; then
+            echo ""
+            echo "===================== COMPILER DIAGNOSTICS ====================="
+            if grep -q "^e: " /tmp/build.log; then
+              grep "^e: " /tmp/build.log
+              grep "^e: " /tmp/build.log | while IFS= read -r line; do
+                echo "::error::${line}"
+              done
+            else
+              echo "No Kotlin compiler errors found. Last 80 non-stacktrace lines:"
+              grep -v "^[[:space:]]*at " /tmp/build.log | tail -n 80
+            fi
+            echo "==============================================================="
+          fi
+
+          exit "$status"
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: /tmp/build.log
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
