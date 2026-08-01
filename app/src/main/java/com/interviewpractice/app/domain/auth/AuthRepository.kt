@@ -1,5 +1,6 @@
 package com.interviewpractice.app.domain.auth
 
+import android.content.Context
 import com.interviewpractice.app.core.common.AppResult
 import kotlinx.coroutines.flow.Flow
 
@@ -30,7 +31,17 @@ interface AuthRepository {
 
     suspend fun signUp(email: String, password: String): AppResult<AuthUser>
 
+    /**
+     * Launches the system credential sheet and exchanges the resulting Google ID token for a
+     * session.
+     *
+     * [activityContext] must be an Activity context: Credential Manager renders a system UI over
+     * the calling activity and cannot do so from an application context. This is the one place a
+     * platform type leaks into the domain layer, and it is unavoidable given the API's shape.
+     */
+    suspend fun signInWithGoogle(activityContext: Context): AppResult<AuthUser>
+
     suspend fun sendPasswordReset(email: String): AppResult<Unit>
 
-    fun signOut()
+    suspend fun signOut(activityContext: Context)
 }

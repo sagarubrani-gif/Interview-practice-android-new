@@ -52,6 +52,12 @@ sealed interface AppError {
     /** Too many attempts from this device; the provider has temporarily blocked requests. */
     data object TooManyAttempts : AppError
 
+    /** User dismissed the credential sheet. Not worth surfacing as an error. */
+    data object Cancelled : AppError
+
+    /** No Google account is available on the device to offer. */
+    data object NoGoogleAccount : AppError
+
     data class Unknown(val cause: Throwable? = null) : AppError
 }
 
