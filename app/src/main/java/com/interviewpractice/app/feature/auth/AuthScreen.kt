@@ -89,7 +89,7 @@ fun AuthScreen(viewModel: AuthViewModel = hiltViewModel()) {
                 text = if (state.mode == AuthMode.SIGN_IN) {
                     "Sign in to pick up your practice sessions."
                 } else {
-                    "Your profile and session history stay in sync across devices."
+                    "Set up a profile once and every practice answer is tailored to you."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
