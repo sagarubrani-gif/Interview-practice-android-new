@@ -9,9 +9,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.RecordVoiceOver
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +38,7 @@ import com.interviewpractice.app.core.designsystem.Spacing
 @Composable
 fun HomeScreen(
     onStartSession: () -> Unit = {},
+    onEditProfile: () -> Unit = {},
     onSignOut: () -> Unit = {},
 ) {
     Scaffold(
@@ -50,6 +52,12 @@ fun HomeScreen(
                     )
                 },
                 actions = {
+                    IconButton(onClick = onEditProfile) {
+                        Icon(
+                            imageVector = Icons.Outlined.Person,
+                            contentDescription = "Edit profile",
+                        )
+                    }
                     IconButton(onClick = onSignOut) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.Logout,

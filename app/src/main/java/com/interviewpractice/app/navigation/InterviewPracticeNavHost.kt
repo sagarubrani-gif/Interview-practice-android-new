@@ -14,37 +14,50 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.interviewpractice.app.core.ui.findActivity
-import com.interviewpractice.app.feature.auth.AuthGateViewModel
 import com.interviewpractice.app.feature.auth.AuthScreen
-import com.interviewpractice.app.feature.auth.AuthState
 import com.interviewpractice.app.feature.home.HomeScreen
+import com.interviewpractice.app.feature.profile.ProfileScreen
+import com.interviewpractice.app.feature.session.SessionGateViewModel
+import com.interviewpractice.app.feature.session.SessionState
 import com.interviewpractice.app.feature.splash.SplashScreen
 
 /** Route constants. Kept as a single object so no screen has to hard-code a peer's route string. */
 object Route {
     const val SPLASH = "splash"
     const val AUTH = "auth"
+    const val PROFILE_SETUP = "profile_setup"
     const val HOME = "home"
+    const val PROFILE_EDIT = "profile_edit"
 }
 
 @Composable
 fun InterviewPracticeNavHost(
     navController: NavHostController = rememberNavController(),
-    authGateViewModel: AuthGateViewModel = hiltViewModel(),
+    sessionGateViewModel: SessionGateViewModel = hiltViewModel(),
 ) {
-    val authState by authGateViewModel.authState.collectAsStateWithLifecycle()
+    val sessionState by sessionGateViewModel.sessionState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    // The splash hold and Firebase's session restore run concurrently. Navigation waits for both:
-    // whichever finishes last triggers the move, so a fast restore still shows the full splash and
-    // a slow one never lands the user on the wrong screen.
+    // The splash hold, Firebase's session restore and the stored profile read all run
+    // concurrently. Navigation waits for all of them: whichever finishes last triggers the move,
+    // so a fast restore still shows the full splash and a slow one never lands the user on the
+    // wrong screen.
     var splashFinished by remember { mutableStateOf(false) }
 
-    LaunchedEffect(splashFinished, authState) {
-        if (!splashFinished || authState == AuthState.UNKNOWN) return@LaunchedEffect
+    LaunchedEffect(splashFinished, sessionState) {
+        if (!splashFinished || sessionState == SessionState.UNKNOWN) return@LaunchedEffect
 
-        val target = if (authState == AuthState.SIGNED_IN) Route.HOME else Route.AUTH
-        if (navController.currentDestination?.route == target) return@LaunchedEffect
+        val target = when (sessionState) {
+            SessionState.SIGNED_OUT -> Route.AUTH
+            SessionState.NEEDS_PROFILE -> Route.PROFILE_SETUP
+            SessionState.READY -> Route.HOME
+            SessionState.UNKNOWN -> return@LaunchedEffect
+        }
+
+        val current = navController.currentDestination?.route
+        // Editing a profile from home is a normal forward navigation, not a session change, so it
+        // must not be yanked back to home by this effect.
+        if (current == target || current == Route.PROFILE_EDIT) return@LaunchedEffect
 
         navController.navigate(target) {
             // Nothing above the session boundary should stay on the back stack: back from home
@@ -66,8 +79,23 @@ fun InterviewPracticeNavHost(
             AuthScreen()
         }
 
+        composable(Route.PROFILE_SETUP) {
+            ProfileScreen(isInitialSetup = true)
+        }
+
+        composable(Route.PROFILE_EDIT) {
+            ProfileScreen(
+                isInitialSetup = false,
+                onSaved = { navController.popBackStack() },
+                onBack = { navController.popBackStack() },
+            )
+        }
+
         composable(Route.HOME) {
-            HomeScreen(onSignOut = { authGateViewModel.signOut(context.findActivity()) })
+            HomeScreen(
+                onEditProfile = { navController.navigate(Route.PROFILE_EDIT) },
+                onSignOut = { sessionGateViewModel.signOut(context.findActivity()) },
+            )
         }
     }
 }
