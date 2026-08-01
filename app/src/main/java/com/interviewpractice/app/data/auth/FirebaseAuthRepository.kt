@@ -84,19 +84,10 @@ class FirebaseAuthRepository @Inject constructor(
             .addCredentialOption(googleIdOption)
             .build()
 
-        val idToken = try {
-            val response = CredentialManager.create(activityContext)
+        val credential = try {
+            CredentialManager.create(activityContext)
                 .getCredential(activityContext, request)
-            val credential = response.credential
-
-            val isGoogleIdToken = credential is CustomCredential &&
-                credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-
-            if (!isGoogleIdToken) {
-                return AppResult.Failure(AppError.Unknown(IllegalStateException("Unexpected credential type")))
-            }
-
-            GoogleIdTokenCredential.createFrom(credential.data).idToken
+                .credential
         } catch (e: GetCredentialCancellationException) {
             return AppResult.Failure(AppError.Cancelled)
         } catch (e: NoCredentialException) {
@@ -105,15 +96,35 @@ class FirebaseAuthRepository @Inject constructor(
             return AppResult.Failure(AppError.Unknown(e))
         }
 
+        // Structured as a single `is` check so the credential is smart-cast for the createFrom
+        // call below.
+        if (credential !is CustomCredential ||
+            credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+        ) {
+            val cause = IllegalStateException("Unexpected credential type: ${credential.type}")
+            return AppResult.Failure(AppError.Unknown(cause))
+        }
+
+        val idToken = try {
+            GoogleIdTokenCredential.createFrom(credential.data).idToken
+        } catch (e: Exception) {
+            return AppResult.Failure(AppError.Unknown(e))
+        }
+
         return runAuth {
             val firebaseCredential = GoogleAuthProvider.getCredential(idToken, null)
             val result = auth.signInWithCredential(firebaseCredential).await()
-            requireNotNull(result.user) { "Google sign-in succeeded but returned no user" }.toAuthUser()
+            requireNotNull(result.user) {
+                "Google sign-in succeeded but returned no user"
+            }.toAuthUser()
         }
     }
 
     override suspend fun sendPasswordReset(email: String): AppResult<Unit> = runAuth {
+        // Task<Void>.await() yields Void?, so the trailing Unit is what makes this an
+        // AppResult<Unit> rather than an AppResult<Void?>.
         auth.sendPasswordResetEmail(email.trim()).await()
+        Unit
     }
 
     override suspend fun signOut(activityContext: Context) {
@@ -129,10 +140,14 @@ class FirebaseAuthRepository @Inject constructor(
     /**
      * Runs a Firebase call and maps its exceptions onto [AppError]. Provider exception types are
      * confined to this file so nothing above the data layer has to know about Firebase.
+     *
+     * Inline so that suspending calls are allowed inside [block] without it having to be declared
+     * as a suspend function type.
      */
     private inline fun <T> runAuth(block: () -> T): AppResult<T> = try {
         AppResult.Success(block())
     } catch (e: FirebaseAuthWeakPasswordException) {
+        // Must be caught before FirebaseAuthInvalidCredentialsException, which it extends.
         AppResult.Failure(AppError.WeakPassword)
     } catch (e: FirebaseAuthUserCollisionException) {
         AppResult.Failure(AppError.EmailAlreadyInUse)
