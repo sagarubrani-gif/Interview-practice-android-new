@@ -1,5 +1,6 @@
 package com.interviewpractice.app.feature.auth
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.interviewpractice.app.core.common.AppError
@@ -84,16 +85,37 @@ class AuthViewModel @Inject constructor(
                 AuthMode.SIGN_IN -> authRepository.signIn(state.email, state.password)
                 AuthMode.SIGN_UP -> authRepository.signUp(state.email, state.password)
             }
+            applyResult(result)
+        }
+    }
 
-            _uiState.update {
-                when (result) {
-                    is AppResult.Success -> it.copy(isSubmitting = false)
-                    is AppResult.Failure -> it.copy(
-                        isSubmitting = false,
-                        errorMessage = result.error.toMessage(),
-                    )
-                    AppResult.Loading -> it
-                }
+    /**
+     * [activityContext] must come from the composition's Activity, not the application context:
+     * Credential Manager renders its sheet over the calling activity.
+     */
+    fun signInWithGoogle(activityContext: Context) {
+        _uiState.update { it.copy(isSubmitting = true, errorMessage = null, infoMessage = null) }
+
+        viewModelScope.launch {
+            applyResult(authRepository.signInWithGoogle(activityContext))
+        }
+    }
+
+    private fun applyResult(result: AppResult<*>) {
+        _uiState.update {
+            when (result) {
+                is AppResult.Success -> it.copy(isSubmitting = false)
+                is AppResult.Failure -> it.copy(
+                    isSubmitting = false,
+                    // Dismissing the credential sheet is a deliberate user action, not a failure
+                    // worth showing a message about.
+                    errorMessage = if (result.error == AppError.Cancelled) {
+                        null
+                    } else {
+                        result.error.toMessage()
+                    },
+                )
+                AppResult.Loading -> it
             }
         }
     }
@@ -134,6 +156,8 @@ private fun AppError.toMessage(): String = when (this) {
         "Password is too weak. Use at least ${AuthUiState.MIN_PASSWORD_LENGTH} characters."
     AppError.InvalidEmail -> "That does not look like a valid email address."
     AppError.TooManyAttempts -> "Too many attempts. Wait a moment and try again."
+    AppError.NoGoogleAccount -> "No Google account found on this device. Add one in Settings."
+    AppError.Cancelled -> "Sign-in cancelled."
     is AppError.Network -> "No connection. Check your network and try again."
     else -> "Something went wrong. Please try again."
 }
