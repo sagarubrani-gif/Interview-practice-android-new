@@ -119,6 +119,11 @@ dependencies {
     // Provides Task.await(), which is how Firebase's callback API is bridged to coroutines.
     implementation(libs.kotlinx.coroutines.play.services)
 
+    // Google Sign-In via Credential Manager.
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
+
     // Persistence
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

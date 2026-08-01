@@ -29,19 +29,6 @@ jobs:
         working-directory: app
         run: echo "${{ secrets.SIGNING_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
 
-      # TEMPORARY. Prints the signing certificate fingerprints so the SHA-1 can be registered in
-      # the Firebase console, which is required before Google Sign-In will work. A certificate
-      # fingerprint is public information and safe to expose in a build log. Remove this step once
-      # the fingerprint has been added to Firebase.
-      - name: Print signing certificate fingerprints
-        working-directory: app
-        run: |
-          keytool -list -v \
-            -keystore release.keystore \
-            -storepass "${{ secrets.SIGNING_KEYSTORE_PASSWORD }}" \
-            -alias "${{ secrets.SIGNING_KEY_ALIAS }}" \
-            | grep -E "SHA1:|SHA256:"
-
       - name: Build debug APK (signed, versioned for in-place updates)
         env:
           SIGNING_KEYSTORE_PATH: release.keystore

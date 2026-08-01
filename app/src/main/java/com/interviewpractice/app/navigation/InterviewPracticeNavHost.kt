@@ -6,12 +6,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.interviewpractice.app.core.ui.findActivity
 import com.interviewpractice.app.feature.auth.AuthGateViewModel
 import com.interviewpractice.app.feature.auth.AuthScreen
 import com.interviewpractice.app.feature.auth.AuthState
@@ -31,6 +33,7 @@ fun InterviewPracticeNavHost(
     authGateViewModel: AuthGateViewModel = hiltViewModel(),
 ) {
     val authState by authGateViewModel.authState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     // The splash hold and Firebase's session restore run concurrently. Navigation waits for both:
     // whichever finishes last triggers the move, so a fast restore still shows the full splash and
@@ -64,7 +67,7 @@ fun InterviewPracticeNavHost(
         }
 
         composable(Route.HOME) {
-            HomeScreen(onSignOut = authGateViewModel::signOut)
+            HomeScreen(onSignOut = { authGateViewModel.signOut(context.findActivity()) })
         }
     }
 }
