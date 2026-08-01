@@ -112,9 +112,10 @@ dependencies {
     implementation(libs.androidx.hilt.navigation.compose)
     ksp(libs.hilt.compiler)
 
-    // Firebase. The BoM pins every Firebase artifact to a mutually compatible version, so
-    // individual Firebase dependencies must not declare their own.
-    implementation(platform(libs.firebase.bom))
+    // Firebase. The BoM is deliberately NOT used here: a BoM contributes Gradle constraints that
+    // raise resolved versions, so it would pull firebase-auth back up to a release built with a
+    // Kotlin version newer than this project's compiler. The version is pinned explicitly in the
+    // catalog instead. See ADR-007 in ARCHITECTURE.md.
     implementation(libs.firebase.auth)
     // Provides Task.await(), which is how Firebase's callback API is bridged to coroutines.
     implementation(libs.kotlinx.coroutines.play.services)
