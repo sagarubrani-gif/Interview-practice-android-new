@@ -34,6 +34,24 @@ sealed interface AppError {
     /** A required permission was denied by the user. */
     data class PermissionDenied(val permission: String) : AppError
 
+    // Authentication failures. Deliberately enumerated rather than passed through as provider
+    // strings so the UI controls the wording and it stays translatable.
+
+    /** Email/password combination was not accepted, or no such account exists. */
+    data object InvalidCredentials : AppError
+
+    /** Sign-up attempted with an email that already has an account. */
+    data object EmailAlreadyInUse : AppError
+
+    /** Password did not meet the provider's minimum strength requirements. */
+    data object WeakPassword : AppError
+
+    /** Email address was malformed. */
+    data object InvalidEmail : AppError
+
+    /** Too many attempts from this device; the provider has temporarily blocked requests. */
+    data object TooManyAttempts : AppError
+
     data class Unknown(val cause: Throwable? = null) : AppError
 }
 
