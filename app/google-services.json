@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "855568065142",
+    "project_id": "interview-practice-4e33d",
+    "storage_bucket": "interview-practice-4e33d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:855568065142:android:b9b52146c76520ebf37557",
+        "android_client_info": {
+          "package_name": "com.interviewpractice.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "855568065142-8ktkogc0a2ftbkcsfm9unsamqirm73sg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.interviewpractice.app",
+            "certificate_hash": "daf3825feb76b2fa724e307e341360d8708e6d07"
+          }
+        },
+        {
+          "client_id": "855568065142-aicg0dd2elqmln1tle1ta0v7b16h6bgn.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCOgKQ2CnWmRv1J_muZrKi2suZkvUeNNPA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "855568065142-aicg0dd2elqmln1tle1ta0v7b16h6bgn.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
