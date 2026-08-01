@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    alias(libs.plugins.google.services)
 }
 
 // versionCode must strictly increase between builds so Android treats an install as an update
@@ -110,6 +111,13 @@ dependencies {
     implementation(libs.hilt.android)
     implementation(libs.androidx.hilt.navigation.compose)
     ksp(libs.hilt.compiler)
+
+    // Firebase. The BoM pins every Firebase artifact to a mutually compatible version, so
+    // individual Firebase dependencies must not declare their own.
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    // Provides Task.await(), which is how Firebase's callback API is bridged to coroutines.
+    implementation(libs.kotlinx.coroutines.play.services)
 
     // Persistence
     implementation(libs.androidx.room.runtime)
