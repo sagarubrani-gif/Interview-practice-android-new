@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
@@ -28,12 +30,15 @@ import com.interviewpractice.app.R
 import com.interviewpractice.app.core.designsystem.Spacing
 
 /**
- * Home shell. Deliberately holds no state yet: session history arrives in the history module and
- * will be hoisted into a HomeViewModel at that point.
+ * Home shell. Session history arrives in the history module and will be hoisted into a
+ * HomeViewModel at that point.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(onStartSession: () -> Unit = {}) {
+fun HomeScreen(
+    onStartSession: () -> Unit = {},
+    onSignOut: () -> Unit = {},
+) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -43,6 +48,14 @@ fun HomeScreen(onStartSession: () -> Unit = {}) {
                         text = stringResource(R.string.home_title),
                         style = MaterialTheme.typography.titleLarge,
                     )
+                },
+                actions = {
+                    IconButton(onClick = onSignOut) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Logout,
+                            contentDescription = "Sign out",
+                        )
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
