@@ -1,0 +1,72 @@
+package com.interviewpractice.app.domain.ai
+
+import com.interviewpractice.app.core.common.AppError
+import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.Serializable
+
+/**
+ * Identifies a provider independent of any specific model. Serialised by name for storage (which
+ * provider is selected, cooldown state), so entries may be added but not renamed or removed.
+ */
+@Serializable
+enum class AiProviderId(val displayName: String) {
+    OPENAI("OpenAI"),
+    CLAUDE("Claude"),
+    GEMINI("Gemini"),
+}
+
+/** A single turn in a conversation sent to a provider. */
+data class ChatMessage(
+    val role: Role,
+    val content: String,
+) {
+    enum class Role { SYSTEM, USER, ASSISTANT }
+}
+
+/**
+ * One chunk of a streamed response. Providers emit a sequence of [Delta] as tokens arrive, then
+ * exactly one terminal event: [Done] or [Error].
+ */
+sealed interface StreamEvent {
+    data class Delta(val text: String) : StreamEvent
+    data class Done(val fullText: String) : StreamEvent
+    data class Error(val error: AppError) : StreamEvent
+}
+
+/**
+ * A configured, ready-to-call provider endpoint. Distinct from [AiProviderId]: this pairs an id
+ * with the account-specific configuration (key, model) needed to actually call it.
+ */
+data class ProviderConfig(
+    val id: AiProviderId,
+    val apiKey: String,
+    val model: String,
+)
+
+/**
+ * Uniform contract every AI backend implements. Adding a new provider means writing one class that
+ * implements this interface and registering it in [com.interviewpractice.app.di.AiModule]; nothing
+ * else in the app changes.
+ *
+ * Streaming rather than request/response: the chat screen renders answers token by token, and
+ * every provider's chat completion API supports server-sent events for this, so it is the contract
+ * rather than an optional extra. See ADR-004 in ARCHITECTURE.md for why OkHttp rather than
+ * Retrofit is used to consume it.
+ */
+interface AiProvider {
+
+    val id: AiProviderId
+
+    /**
+     * Streams a completion for [messages]. The returned [Flow] emits zero or more
+     * [StreamEvent.Delta] followed by exactly one [StreamEvent.Done] or [StreamEvent.Error]; it
+     * never throws.
+     *
+     * Cancelling collection of the flow must cancel the underlying HTTP call, not just stop
+     * reading from it, since these connections are held open for the duration of generation.
+     */
+    fun streamCompletion(
+        config: ProviderConfig,
+        messages: List<ChatMessage>,
+    ): Flow<StreamEvent>
+}
