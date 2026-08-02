@@ -1,0 +1,173 @@
+package com.interviewpractice.app.data.ai
+
+import com.interviewpractice.app.core.common.AppError
+import com.interviewpractice.app.domain.ai.AiProvider
+import com.interviewpractice.app.domain.ai.AiProviderId
+import com.interviewpractice.app.domain.ai.ChatMessage
+import com.interviewpractice.app.domain.ai.ProviderConfig
+import com.interviewpractice.app.domain.ai.StreamEvent
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+
+@Serializable
+private data class GeminiPart(val text: String)
+
+@Serializable
+private data class GeminiContent(val role: String, val parts: List<GeminiPart>)
+
+@Serializable
+private data class GeminiRequest(val contents: List<GeminiContent>)
+
+/**
+ * Google Gemini, consumed as an SSE stream.
+ *
+ * Two shape differences from the other providers worth flagging: the API key is a URL query
+ * parameter rather than a header, and Gemini has no distinct system role — a system prompt is
+ * folded into the first user turn, since `generateContent` only recognises `user` and `model`.
+ * Each SSE payload here is a full partial response object rather than a single incremental token,
+ * so the emitted text for that chunk is read fresh from `candidates[0].content.parts[0].text`
+ * each time — unlike OpenAI/Claude, this is already just the new piece for this chunk, not the
+ * cumulative text so far.
+ */
+@Singleton
+class GeminiProvider @Inject constructor(
+    private val httpClient: OkHttpClient,
+    private val json: Json,
+) : AiProvider {
+
+    override val id: AiProviderId = AiProviderId.GEMINI
+
+    override fun streamCompletion(
+        config: ProviderConfig,
+        messages: List<ChatMessage>,
+    ): Flow<StreamEvent> = callbackFlow {
+        val systemPrompt = messages
+            .filter { it.role == ChatMessage.Role.SYSTEM }
+            .joinToString("\n\n") { it.content }
+
+        val conversation = messages.filter { it.role != ChatMessage.Role.SYSTEM }
+
+        val contents = conversation.mapIndexed { index, message ->
+            val text = if (index == 0 && systemPrompt.isNotBlank()) {
+                "$systemPrompt\n\n${message.content}"
+            } else {
+                message.content
+            }
+            GeminiContent(
+                role = if (message.role == ChatMessage.Role.ASSISTANT) "model" else "user",
+                parts = listOf(GeminiPart(text)),
+            )
+        }
+
+        val requestBody = json.encodeToString(
+            GeminiRequest.serializer(),
+            GeminiRequest(contents = contents),
+        )
+
+        val url = "$BASE_URL/${config.model}:streamGenerateContent".toHttpUrl()
+            .newBuilder()
+            .addQueryParameter("alt", "sse")
+            .addQueryParameter("key", config.apiKey)
+            .build()
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Content-Type", "application/json")
+            .post(requestBody.toRequestBody("application/json".toMediaType()))
+            .build()
+
+        val call = httpClient.newCall(request)
+
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                trySend(StreamEvent.Error(AppError.Network(e)))
+                close()
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) {
+                        trySend(StreamEvent.Error(res.toAppError()))
+                        close()
+                        return
+                    }
+
+                    val body = res.body
+                    if (body == null) {
+                        trySend(StreamEvent.Error(AppError.Unknown(IllegalStateException("Empty response body"))))
+                        close()
+                        return
+                    }
+
+                    val full = StringBuilder()
+                    try {
+                        SseReader.read(body) { payload ->
+                            val delta = parseDelta(payload) ?: return@read
+                            if (delta.isNotEmpty()) {
+                                full.append(delta)
+                                trySend(StreamEvent.Delta(delta))
+                            }
+                        }
+                        trySend(StreamEvent.Done(full.toString()))
+                    } catch (e: IOException) {
+                        trySend(StreamEvent.Error(AppError.Network(e)))
+                    } finally {
+                        close()
+                    }
+                }
+            }
+        })
+
+        awaitClose { call.cancel() }
+    }.flowOn(Dispatchers.IO)
+
+    private fun parseDelta(payload: String): String? = try {
+        val root = json.parseToJsonElement(payload).jsonObject
+        root["candidates"]?.jsonArray
+            ?.firstOrNull()
+            ?.jsonObject
+            ?.get("content")
+            ?.jsonObject
+            ?.get("parts")
+            ?.jsonArray
+            ?.firstOrNull()
+            ?.jsonObject
+            ?.get("text")
+            ?.jsonPrimitive
+            ?.content
+    } catch (e: SerializationException) {
+        null
+    }
+
+    private fun Response.toAppError(): AppError {
+        val bodyText = body?.string()
+        return when (code) {
+            401, 403 -> AppError.Unauthorized
+            429 -> AppError.RateLimited(retryAfterSeconds = header("Retry-After")?.toLongOrNull())
+            else -> AppError.Http(code, bodyText)
+        }
+    }
+
+    private companion object {
+        const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+    }
+}
