@@ -10,7 +10,6 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.interviewpractice.app.core.common.AppError
 import com.interviewpractice.app.core.common.AppResult
 import com.interviewpractice.app.domain.auth.AuthRepository
-import com.interviewpractice.app.domain.profile.InterviewLevel
 import com.interviewpractice.app.domain.profile.ProfileRepository
 import com.interviewpractice.app.domain.profile.UserProfile
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -21,10 +20,15 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 
+// The delegate must be created exactly once per file name per process; a second instance for the
+// same file throws at runtime. Declared at the top level here rather than in a Hilt module for
+// that reason.
 private val Context.profileDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "user_profile",
 )
@@ -35,13 +39,16 @@ private val Context.profileDataStore: DataStore<Preferences> by preferencesDataS
  * DataStore rather than Room: a profile is a single record per user with no queries, no relations
  * and no history. Room earns its place for practice sessions, where those all apply.
  *
- * Keys are namespaced by Firebase uid so that signing out and into a different account on the same
- * device does not surface the previous user's details.
+ * The whole profile is stored as one JSON blob rather than a key per field. Adding a field then
+ * means adding it to [UserProfile] with a default and nothing else — the read and write paths
+ * never change. Keys are namespaced by Firebase uid so signing into a different account on the
+ * same device does not surface the previous user's details.
  */
 @Singleton
 class DataStoreProfileRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val authRepository: AuthRepository,
+    private val json: Json,
 ) : ProfileRepository {
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -52,11 +59,11 @@ class DataStoreProfileRepository @Inject constructor(
             } else {
                 context.profileDataStore.data
                     // A corrupted or unreadable file should present as an empty profile rather
-                    // than tearing down the flow and leaving the UI stuck.
+                    // than tearing down the flow and leaving the UI stuck on the splash.
                     .catch { cause ->
                         if (cause is IOException) emit(emptyPreferences()) else throw cause
                     }
-                    .map { preferences -> preferences.readProfile(user.uid) }
+                    .map { preferences -> preferences.decodeProfile(user.uid) }
             }
         }
 
@@ -65,51 +72,33 @@ class DataStoreProfileRepository @Inject constructor(
             ?: return AppResult.Failure(AppError.Unauthorized)
 
         return try {
-            context.profileDataStore.edit { preferences ->
-                preferences[key(uid, FULL_NAME)] = profile.fullName.trim()
-                preferences[key(uid, CURRENT_ROLE)] = profile.currentRole.trim()
-                preferences[key(uid, COMPANY)] = profile.company.trim()
-                preferences[key(uid, EXPERIENCE)] = profile.yearsOfExperience.trim()
-                preferences[key(uid, SKILLS)] = profile.skills.trim()
-                preferences[key(uid, EDUCATION)] = profile.education.trim()
-                preferences[key(uid, TARGET_ROLE)] = profile.targetRole.trim()
-                preferences[key(uid, LEVEL)] = profile.interviewLevel.name
-                preferences[key(uid, LANGUAGE)] = profile.preferredLanguage.trim()
-                preferences[key(uid, NOTES)] = profile.additionalNotes.trim()
-            }
+            // Explicit .serializer() rather than the reified encodeToString extension: it avoids
+            // an import ambiguity that varies between kotlinx.serialization versions.
+            val encoded = json.encodeToString(UserProfile.serializer(), profile.normalised())
+            context.profileDataStore.edit { preferences -> preferences[key(uid)] = encoded }
             AppResult.Success(Unit)
         } catch (e: IOException) {
             AppResult.Failure(AppError.Unknown(e))
+        } catch (e: SerializationException) {
+            AppResult.Failure(AppError.Serialization(e))
         }
     }
 
-    private fun Preferences.readProfile(uid: String) = UserProfile(
-        fullName = this[key(uid, FULL_NAME)].orEmpty(),
-        currentRole = this[key(uid, CURRENT_ROLE)].orEmpty(),
-        company = this[key(uid, COMPANY)].orEmpty(),
-        yearsOfExperience = this[key(uid, EXPERIENCE)].orEmpty(),
-        skills = this[key(uid, SKILLS)].orEmpty(),
-        education = this[key(uid, EDUCATION)].orEmpty(),
-        targetRole = this[key(uid, TARGET_ROLE)].orEmpty(),
-        interviewLevel = this[key(uid, LEVEL)]
-            ?.let { stored -> InterviewLevel.entries.firstOrNull { it.name == stored } }
-            ?: InterviewLevel.MID,
-        preferredLanguage = this[key(uid, LANGUAGE)] ?: "English",
-        additionalNotes = this[key(uid, NOTES)].orEmpty(),
-    )
+    /**
+     * Storing one blob means a decode failure costs the whole profile rather than a single field,
+     * so it is handled explicitly: fall back to an empty profile, which routes the user back
+     * through setup instead of crashing or hanging.
+     */
+    private fun Preferences.decodeProfile(uid: String): UserProfile {
+        val stored = this[key(uid)] ?: return UserProfile()
+        return try {
+            json.decodeFromString(UserProfile.serializer(), stored)
+        } catch (e: SerializationException) {
+            UserProfile()
+        }
+    }
 
     private companion object {
-        const val FULL_NAME = "full_name"
-        const val CURRENT_ROLE = "current_role"
-        const val COMPANY = "company"
-        const val EXPERIENCE = "experience"
-        const val SKILLS = "skills"
-        const val EDUCATION = "education"
-        const val TARGET_ROLE = "target_role"
-        const val LEVEL = "interview_level"
-        const val LANGUAGE = "language"
-        const val NOTES = "notes"
-
-        fun key(uid: String, field: String) = stringPreferencesKey("$uid.$field")
+        fun key(uid: String) = stringPreferencesKey("profile.$uid")
     }
 }
