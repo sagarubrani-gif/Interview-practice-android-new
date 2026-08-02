@@ -14,6 +14,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.interviewpractice.app.core.ui.findActivity
+import com.interviewpractice.app.feature.aisettings.AiSettingsScreen
 import com.interviewpractice.app.feature.auth.AuthScreen
 import com.interviewpractice.app.feature.home.HomeScreen
 import com.interviewpractice.app.feature.interviewsetup.InterviewSetupScreen
@@ -30,11 +31,16 @@ object Route {
     const val HOME = "home"
     const val PROFILE_EDIT = "profile_edit"
     const val INTERVIEW_SETUP = "interview_setup"
+    const val AI_SETTINGS = "ai_settings"
 }
 
 // Destinations reached by forward navigation from Home rather than by a session-state change.
 // The session-gate effect must never redirect away from these while they are on screen.
-private val FORWARD_ONLY_ROUTES = setOf(Route.PROFILE_EDIT, Route.INTERVIEW_SETUP)
+private val FORWARD_ONLY_ROUTES = setOf(
+    Route.PROFILE_EDIT,
+    Route.INTERVIEW_SETUP,
+    Route.AI_SETTINGS,
+)
 
 @Composable
 fun InterviewPracticeNavHost(
@@ -102,10 +108,15 @@ fun InterviewPracticeNavHost(
             )
         }
 
+        composable(Route.AI_SETTINGS) {
+            AiSettingsScreen(onBack = { navController.popBackStack() })
+        }
+
         composable(Route.HOME) {
             HomeScreen(
                 onEditProfile = { navController.navigate(Route.PROFILE_EDIT) },
                 onOpenInterviewSetup = { navController.navigate(Route.INTERVIEW_SETUP) },
+                onOpenAiSettings = { navController.navigate(Route.AI_SETTINGS) },
                 onSignOut = { sessionGateViewModel.signOut(context.findActivity()) },
             )
         }

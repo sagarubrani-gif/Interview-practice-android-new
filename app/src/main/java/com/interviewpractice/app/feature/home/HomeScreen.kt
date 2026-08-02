@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.RecordVoiceOver
@@ -41,6 +42,7 @@ fun HomeScreen(
     onStartSession: () -> Unit = {},
     onEditProfile: () -> Unit = {},
     onOpenInterviewSetup: () -> Unit = {},
+    onOpenAiSettings: () -> Unit = {},
     onSignOut: () -> Unit = {},
 ) {
     Scaffold(
@@ -54,6 +56,12 @@ fun HomeScreen(
                     )
                 },
                 actions = {
+                    IconButton(onClick = onOpenAiSettings) {
+                        Icon(
+                            imageVector = Icons.Outlined.Key,
+                            contentDescription = "AI providers",
+                        )
+                    }
                     IconButton(onClick = onOpenInterviewSetup) {
                         Icon(
                             imageVector = Icons.Outlined.Tune,
