@@ -11,6 +11,7 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -39,6 +40,7 @@ import com.interviewpractice.app.core.designsystem.Spacing
 fun HomeScreen(
     onStartSession: () -> Unit = {},
     onEditProfile: () -> Unit = {},
+    onOpenInterviewSetup: () -> Unit = {},
     onSignOut: () -> Unit = {},
 ) {
     Scaffold(
@@ -52,6 +54,12 @@ fun HomeScreen(
                     )
                 },
                 actions = {
+                    IconButton(onClick = onOpenInterviewSetup) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "Interview setup",
+                        )
+                    }
                     IconButton(onClick = onEditProfile) {
                         Icon(
                             imageVector = Icons.Outlined.Person,

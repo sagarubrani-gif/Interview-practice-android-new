@@ -16,6 +16,7 @@ import androidx.navigation.compose.rememberNavController
 import com.interviewpractice.app.core.ui.findActivity
 import com.interviewpractice.app.feature.auth.AuthScreen
 import com.interviewpractice.app.feature.home.HomeScreen
+import com.interviewpractice.app.feature.interviewsetup.InterviewSetupScreen
 import com.interviewpractice.app.feature.profile.ProfileScreen
 import com.interviewpractice.app.feature.session.SessionGateViewModel
 import com.interviewpractice.app.feature.session.SessionState
@@ -28,7 +29,12 @@ object Route {
     const val PROFILE_SETUP = "profile_setup"
     const val HOME = "home"
     const val PROFILE_EDIT = "profile_edit"
+    const val INTERVIEW_SETUP = "interview_setup"
 }
+
+// Destinations reached by forward navigation from Home rather than by a session-state change.
+// The session-gate effect must never redirect away from these while they are on screen.
+private val FORWARD_ONLY_ROUTES = setOf(Route.PROFILE_EDIT, Route.INTERVIEW_SETUP)
 
 @Composable
 fun InterviewPracticeNavHost(
@@ -55,9 +61,7 @@ fun InterviewPracticeNavHost(
         }
 
         val current = navController.currentDestination?.route
-        // Editing a profile from home is a normal forward navigation, not a session change, so it
-        // must not be yanked back to home by this effect.
-        if (current == target || current == Route.PROFILE_EDIT) return@LaunchedEffect
+        if (current == target || current in FORWARD_ONLY_ROUTES) return@LaunchedEffect
 
         navController.navigate(target) {
             // Nothing above the session boundary should stay on the back stack: back from home
@@ -91,9 +95,17 @@ fun InterviewPracticeNavHost(
             )
         }
 
+        composable(Route.INTERVIEW_SETUP) {
+            InterviewSetupScreen(
+                onSaved = { navController.popBackStack() },
+                onBack = { navController.popBackStack() },
+            )
+        }
+
         composable(Route.HOME) {
             HomeScreen(
                 onEditProfile = { navController.navigate(Route.PROFILE_EDIT) },
+                onOpenInterviewSetup = { navController.navigate(Route.INTERVIEW_SETUP) },
                 onSignOut = { sessionGateViewModel.signOut(context.findActivity()) },
             )
         }
