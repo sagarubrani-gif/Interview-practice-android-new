@@ -125,6 +125,11 @@ dependencies {
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
 
+    // On-device speech recognition (Module 6). Model is downloaded on first use rather than
+    // bundled, so the base APK is not carrying a ~40MB model file for a feature the user has not
+    // reached yet.
+    implementation(libs.vosk.android)
+
     // Persistence
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
