@@ -22,6 +22,8 @@ firebaseAuth = "23.2.0"
 credentials = "1.3.0"
 googleid = "1.1.1"
 vosk = "0.3.75"
+onnxruntime = "1.24.3"
+kotlinSpeechFeatures = "v1.0.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -67,6 +69,12 @@ googleid = { module = "com.google.android.libraries.identity.googleid:googleid",
 # this was chosen over whisper.cpp: a Maven .aar rather than a native build step is a materially
 # lower-risk dependency for a project with no local Android dev environment to debug from.
 vosk-android = { module = "com.alphacephei:vosk-android", version.ref = "vosk" }
+
+# Speaker embedding inference (ECAPA-TDNN model, downloaded at runtime like the Vosk model).
+onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
+# fbank/logfbank feature extraction feeding the embedding model. Only distributed via JitPack, not
+# Maven Central; group/artifact below follow JitPack's github-user:repo convention.
+kotlin-speech-features = { module = "com.github.EmergenceAI:kotlin_speech_features", version.ref = "kotlinSpeechFeatures" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
