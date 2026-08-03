@@ -1,6 +1,7 @@
 package com.interviewpractice.app.data.ai
 
 import com.interviewpractice.app.core.common.AppError
+import com.interviewpractice.app.core.common.AppResult
 import com.interviewpractice.app.domain.ai.AiProvider
 import com.interviewpractice.app.domain.ai.AiProviderId
 import com.interviewpractice.app.domain.ai.ChatMessage
@@ -11,10 +12,12 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.serialization.SerializationException
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -43,10 +46,9 @@ private data class GeminiRequest(val contents: List<GeminiContent>)
  * Two shape differences from the other providers worth flagging: the API key is a URL query
  * parameter rather than a header, and Gemini has no distinct system role — a system prompt is
  * folded into the first user turn, since `generateContent` only recognises `user` and `model`.
- * Each SSE payload here is a full partial response object rather than a single incremental token,
- * so the emitted text for that chunk is read fresh from `candidates[0].content.parts[0].text`
- * each time — unlike OpenAI/Claude, this is already just the new piece for this chunk, not the
- * cumulative text so far.
+ * Each SSE payload here is a full partial response object; the emitted text for that chunk is
+ * read fresh from `candidates[0].content.parts[0].text` each time. Unlike OpenAI/Claude, this is
+ * already just the new piece for that chunk, not the cumulative text so far.
  */
 @Singleton
 class GeminiProvider @Inject constructor(
@@ -60,27 +62,9 @@ class GeminiProvider @Inject constructor(
         config: ProviderConfig,
         messages: List<ChatMessage>,
     ): Flow<StreamEvent> = callbackFlow {
-        val systemPrompt = messages
-            .filter { it.role == ChatMessage.Role.SYSTEM }
-            .joinToString("\n\n") { it.content }
-
-        val conversation = messages.filter { it.role != ChatMessage.Role.SYSTEM }
-
-        val contents = conversation.mapIndexed { index, message ->
-            val text = if (index == 0 && systemPrompt.isNotBlank()) {
-                "$systemPrompt\n\n${message.content}"
-            } else {
-                message.content
-            }
-            GeminiContent(
-                role = if (message.role == ChatMessage.Role.ASSISTANT) "model" else "user",
-                parts = listOf(GeminiPart(text)),
-            )
-        }
-
         val requestBody = json.encodeToString(
             GeminiRequest.serializer(),
-            GeminiRequest(contents = contents),
+            GeminiRequest(contents = messages.toGeminiContents()),
         )
 
         val url = "$BASE_URL/${config.model}:streamGenerateContent".toHttpUrl()
@@ -140,6 +124,41 @@ class GeminiProvider @Inject constructor(
         awaitClose { call.cancel() }
     }.flowOn(Dispatchers.IO)
 
+    override suspend fun testConnection(config: ProviderConfig): AppResult<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val requestBody = json.encodeToString(
+                    GeminiRequest.serializer(),
+                    GeminiRequest(
+                        contents = listOf(
+                            GeminiContent(role = "user", parts = listOf(GeminiPart("ping"))),
+                        ),
+                    ),
+                )
+                // Non-streaming endpoint for the test: no streamGenerateContent, no alt=sse.
+                val url = "$BASE_URL/${config.model}:generateContent".toHttpUrl()
+                    .newBuilder()
+                    .addQueryParameter("key", config.apiKey)
+                    .build()
+
+                val request = Request.Builder()
+                    .url(url)
+                    .addHeader("Content-Type", "application/json")
+                    .post(requestBody.toRequestBody("application/json".toMediaType()))
+                    .build()
+
+                httpClient.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        AppResult.Success(Unit)
+                    } else {
+                        AppResult.Failure(response.toAppError())
+                    }
+                }
+            } catch (e: IOException) {
+                AppResult.Failure(AppError.Network(e))
+            }
+        }
+
     private fun parseDelta(payload: String): String? = try {
         val root = json.parseToJsonElement(payload).jsonObject
         root["candidates"]?.jsonArray
@@ -164,6 +183,24 @@ class GeminiProvider @Inject constructor(
             401, 403 -> AppError.Unauthorized
             429 -> AppError.RateLimited(retryAfterSeconds = header("Retry-After")?.toLongOrNull())
             else -> AppError.Http(code, bodyText)
+        }
+    }
+
+    private fun List<ChatMessage>.toGeminiContents(): List<GeminiContent> {
+        val systemPrompt = filter { it.role == ChatMessage.Role.SYSTEM }
+            .joinToString("\n\n") { it.content }
+        val conversation = filter { it.role != ChatMessage.Role.SYSTEM }
+
+        return conversation.mapIndexed { index, message ->
+            val text = if (index == 0 && systemPrompt.isNotBlank()) {
+                "$systemPrompt\n\n${message.content}"
+            } else {
+                message.content
+            }
+            GeminiContent(
+                role = if (message.role == ChatMessage.Role.ASSISTANT) "model" else "user",
+                parts = listOf(GeminiPart(text)),
+            )
         }
     }
 

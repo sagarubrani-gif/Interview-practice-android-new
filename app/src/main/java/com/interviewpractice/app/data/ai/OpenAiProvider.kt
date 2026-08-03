@@ -1,6 +1,7 @@
 package com.interviewpractice.app.data.ai
 
 import com.interviewpractice.app.core.common.AppError
+import com.interviewpractice.app.core.common.AppResult
 import com.interviewpractice.app.domain.ai.AiProvider
 import com.interviewpractice.app.domain.ai.AiProviderId
 import com.interviewpractice.app.domain.ai.ChatMessage
@@ -11,12 +12,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.serialization.SerializationException
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -36,6 +39,7 @@ private data class OpenAiRequest(
     val model: String,
     val messages: List<OpenAiMessage>,
     val stream: Boolean = true,
+    @SerialName("max_tokens") val maxTokens: Int? = null,
 )
 
 /**
@@ -121,6 +125,37 @@ class OpenAiProvider @Inject constructor(
         // it, since the connection is held open for the duration of generation.
         awaitClose { call.cancel() }
     }.flowOn(Dispatchers.IO)
+
+    override suspend fun testConnection(config: ProviderConfig): AppResult<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val requestBody = json.encodeToString(
+                    OpenAiRequest.serializer(),
+                    OpenAiRequest(
+                        model = config.model,
+                        messages = listOf(OpenAiMessage(role = "user", content = "ping")),
+                        stream = false,
+                        maxTokens = 1,
+                    ),
+                )
+                val request = Request.Builder()
+                    .url(ENDPOINT)
+                    .addHeader("Authorization", "Bearer ${config.apiKey}")
+                    .addHeader("Content-Type", "application/json")
+                    .post(requestBody.toRequestBody("application/json".toMediaType()))
+                    .build()
+
+                httpClient.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        AppResult.Success(Unit)
+                    } else {
+                        AppResult.Failure(response.toAppError())
+                    }
+                }
+            } catch (e: IOException) {
+                AppResult.Failure(AppError.Network(e))
+            }
+        }
 
     /** Extracts the text delta from one `chat.completion.chunk` SSE payload. Malformed chunks are
      *  skipped rather than failing the whole stream. */

@@ -1,6 +1,7 @@
 package com.interviewpractice.app.data.ai
 
 import com.interviewpractice.app.core.common.AppError
+import com.interviewpractice.app.core.common.AppResult
 import com.interviewpractice.app.domain.ai.AiProvider
 import com.interviewpractice.app.domain.ai.AiProviderId
 import com.interviewpractice.app.domain.ai.ChatMessage
@@ -11,10 +12,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.serialization.SerializationException
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -34,7 +38,7 @@ private data class ClaudeRequest(
     val model: String,
     val system: String? = null,
     val messages: List<ClaudeMessage>,
-    @kotlinx.serialization.SerialName("max_tokens") val maxTokens: Int = 4096,
+    @SerialName("max_tokens") val maxTokens: Int = 4096,
     val stream: Boolean = true,
 )
 
@@ -44,7 +48,7 @@ private data class ClaudeRequest(
  * Two shape differences from [OpenAiProvider] worth flagging: Claude takes the system prompt as a
  * top-level `system` field rather than a message with `role: "system"`, and its stream emits
  * typed events (`content_block_delta`, `message_stop`, ...) rather than one uniform chunk shape,
- * so the delta is read from `delta.text` guarded by an `event`/`type` check.
+ * so the delta is read from `delta.text` guarded by a `type` check.
  */
 @Singleton
 class ClaudeProvider @Inject constructor(
@@ -58,24 +62,12 @@ class ClaudeProvider @Inject constructor(
         config: ProviderConfig,
         messages: List<ChatMessage>,
     ): Flow<StreamEvent> = callbackFlow {
-        // Claude has no "system" role in the messages array; system prompts are pulled out to a
-        // dedicated top-level field and concatenated if more than one is supplied.
-        val systemPrompt = messages
-            .filter { it.role == ChatMessage.Role.SYSTEM }
-            .joinToString("\n\n") { it.content }
-            .ifBlank { null }
-
-        val conversation = messages
-            .filter { it.role != ChatMessage.Role.SYSTEM }
-            .map { it.toClaudeMessage() }
+        val systemPrompt = messages.systemPrompt()
+        val conversation = messages.conversationTurns()
 
         val requestBody = json.encodeToString(
             ClaudeRequest.serializer(),
-            ClaudeRequest(
-                model = config.model,
-                system = systemPrompt,
-                messages = conversation,
-            ),
+            ClaudeRequest(model = config.model, system = systemPrompt, messages = conversation),
         )
 
         val request = Request.Builder()
@@ -131,6 +123,38 @@ class ClaudeProvider @Inject constructor(
         awaitClose { call.cancel() }
     }.flowOn(Dispatchers.IO)
 
+    override suspend fun testConnection(config: ProviderConfig): AppResult<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val requestBody = json.encodeToString(
+                    ClaudeRequest.serializer(),
+                    ClaudeRequest(
+                        model = config.model,
+                        messages = listOf(ClaudeMessage(role = "user", content = "ping")),
+                        maxTokens = 1,
+                        stream = false,
+                    ),
+                )
+                val request = Request.Builder()
+                    .url(ENDPOINT)
+                    .addHeader("x-api-key", config.apiKey)
+                    .addHeader("anthropic-version", "2023-06-01")
+                    .addHeader("Content-Type", "application/json")
+                    .post(requestBody.toRequestBody("application/json".toMediaType()))
+                    .build()
+
+                httpClient.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        AppResult.Success(Unit)
+                    } else {
+                        AppResult.Failure(response.toAppError())
+                    }
+                }
+            } catch (e: IOException) {
+                AppResult.Failure(AppError.Network(e))
+            }
+        }
+
     /**
      * Claude's stream carries a `type` discriminator per event; only `content_block_delta` events
      * with a `text_delta` carry answer text. Every other event type (`message_start`,
@@ -155,10 +179,15 @@ class ClaudeProvider @Inject constructor(
         }
     }
 
-    private fun ChatMessage.toClaudeMessage() = ClaudeMessage(
-        role = if (role == ChatMessage.Role.ASSISTANT) "assistant" else "user",
-        content = content,
-    )
+    // Claude has no "system" role in the messages array; system prompts are pulled out to a
+    // dedicated top-level field and concatenated if more than one is supplied.
+    private fun List<ChatMessage>.systemPrompt(): String? = filter { it.role == ChatMessage.Role.SYSTEM }
+        .joinToString("\n\n") { it.content }
+        .ifBlank { null }
+
+    private fun List<ChatMessage>.conversationTurns(): List<ClaudeMessage> =
+        filter { it.role != ChatMessage.Role.SYSTEM }
+            .map { ClaudeMessage(role = if (it.role == ChatMessage.Role.ASSISTANT) "assistant" else "user", content = it.content) }
 
     private companion object {
         const val ENDPOINT = "https://api.anthropic.com/v1/messages"
