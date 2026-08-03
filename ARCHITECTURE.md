@@ -79,6 +79,42 @@ change because the pieces are mutually constrained:
 Deliberately deferred so that it lands as its own change rather than being tangled up with a
 feature module — if a combined change breaks, the cause is ambiguous.
 
+### ADR-009 — FBank feature extraction written in-app, not taken from a library
+
+ECAPA-TDNN speaker embedding models do not consume raw audio. They consume **log mel-filterbank
+features**: 80 channels, 25 ms frames, 10 ms hop, at 16 kHz. Something has to compute them.
+
+The obvious candidate, `kotlin_speech_features`, was rejected after two problems surfaced:
+
+1. Its published JitPack coordinate (`com.github.MerlynMind:...`) no longer matches its current
+   GitHub org (`EmergenceAI`), and the coordinate matching the current URL does not resolve at all.
+2. More importantly, it is a single-release community port whose exact framing conventions could
+   not be verified against a second source.
+
+Point 2 is the real reason. **A wrong feature pipeline does not fail a build.** It compiles, runs,
+and produces plausible-looking embeddings that simply do not discriminate between speakers well.
+With CI as this project's only feedback loop, a silent-correctness failure is far more expensive
+than a loud one — it would surface only as "speaker matching feels unreliable", with no error
+message and no way to isolate which stage was wrong.
+
+So the pipeline is implemented directly in `FBankExtractor.kt` and was validated numerically
+before being committed:
+
+- **Against librosa** (a mature, independently written implementation): the mel filter matrices
+  agree to a maximum absolute difference of **3e-8**, and filter peak positions match exactly.
+- **Against physical ground truth** (which depends on no other implementation): pure tones at 200,
+  440, 1000, 2000, 4000 and 6000 Hz each land in exactly the mel channel the mel scale predicts,
+  6/6 with zero error, and peak channel rises monotonically with frequency.
+- **Float32 precision**: worst-case log-energy error versus float64 is **2.8e-6**.
+- Plus shape correctness across signal lengths, silence producing no NaN/inf, determinism, and
+  distinct signals producing distinct features. 14 checks, all passing.
+
+One bug was caught by this process that would otherwise have shipped silently: the first
+implementation snapped mel filter edges onto integer FFT bin indices with `floor()`. That
+quantises every filter's shape and cost ~4% correlation against librosa across the whole bank.
+Interpolating the triangular weights against each bin's true centre frequency fixed it. That error
+was invisible to inspection and would never have failed a build.
+
 ## Open decisions
 
 ### Speaker detection approach (modules 6 and 7)
@@ -90,16 +126,25 @@ the microphone concurrently, so it cannot support transcription and diarization 
 
 ```
 AudioRecord (16 kHz mono PCM)
-  ├─→ on-device STT           → streaming transcript
-  └─→ VAD → speaker embedding → cosine match vs. enrolled A/B → Speaker 1 / Speaker 2
+  ├─→ Vosk STT                          → streaming transcript
+  └─→ VAD → FBank → ECAPA-TDNN (ONNX)   → cosine match vs. enrolled A/B → Speaker 1 / Speaker 2
 ```
 
 Both participants record a short enrolment sample at session start, which is far more accurate than
 blind clustering. The current interviewer is selected explicitly in the UI, with a swap control for
 when roles are traded, so only the interviewer's utterances are treated as questions.
 
-Still to choose: STT engine (Vosk small vs. whisper.cpp tiny) and embedding model (ECAPA-TDNN via
-ONNX Runtime Mobile vs. TFLite).
+**STT engine: Vosk** (`com.alphacephei:vosk-android`), chosen over whisper.cpp because a Maven
+`.aar` is materially lower-risk than a native build step for a project with no local Android
+environment to debug a broken build from. Model downloaded on first use, not bundled.
+
+**Embedding model: ECAPA-TDNN via ONNX Runtime Mobile** — Wespeaker's `voxceleb_ECAPA512_LM.onnx`
+(~25 MB), also downloaded at runtime. Features fed to it come from `FBankExtractor` (ADR-009).
+
+**Still unverified:** end-to-end speaker matching accuracy with two real voices. The feature
+pipeline is numerically validated and the model is a published, trained artifact, but whether
+matching is reliable in practice — across real room acoustics, phone microphones, and two
+particular speakers — can only be established by device testing.
 
 ## Standing constraints
 
