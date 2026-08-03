@@ -15,9 +15,11 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
 
 /**
  * Microphone capture via raw [AudioRecord], not Android's [android.speech.SpeechRecognizer].
@@ -87,10 +89,10 @@ class AudioRecordCaptureSource @Inject constructor(
             // the driver's internal buffer sizing above.
             val readBuffer = ShortArray(minBufferSize / 2)
 
-            // kotlinx.coroutines has no built-in cancellation check for a plain while(true) loop
-            // in a flow{} builder, so currentCoroutineContext().isActive is checked explicitly;
-            // otherwise this loop would keep reading from the mic after the collector cancelled.
-            while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+            // flow{} has no built-in cancellation check for a plain while(true) loop, so
+            // currentCoroutineContext().isActive is checked explicitly; otherwise this loop would
+            // keep reading from the mic after the collector cancelled.
+            while (currentCoroutineContext().isActive) {
                 val samplesRead = audioRecord.read(readBuffer, 0, readBuffer.size)
                 if (samplesRead > 0) {
                     emit(AppResult.Success(readBuffer.copyOf(samplesRead)))
