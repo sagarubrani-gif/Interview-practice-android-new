@@ -11,8 +11,8 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
@@ -159,15 +159,20 @@ class ClaudeProvider @Inject constructor(
      * Claude's stream carries a `type` discriminator per event; only `content_block_delta` events
      * with a `text_delta` carry answer text. Every other event type (`message_start`,
      * `content_block_start`, `message_stop`, ...) is silently skipped.
+     *
+     * Block body rather than expression body: the early `return null` guard below is only legal
+     * inside a block-bodied function in Kotlin.
      */
-    private fun parseDelta(payload: String): String? = try {
-        val root = json.parseToJsonElement(payload).jsonObject
-        val type = root["type"]?.jsonPrimitive?.content
-        if (type != "content_block_delta") return null
+    private fun parseDelta(payload: String): String? {
+        return try {
+            val root = json.parseToJsonElement(payload).jsonObject
+            val type = root["type"]?.jsonPrimitive?.content
+            if (type != "content_block_delta") return null
 
-        root["delta"]?.jsonObject?.get("text")?.jsonPrimitive?.content
-    } catch (e: SerializationException) {
-        null
+            root["delta"]?.jsonObject?.get("text")?.jsonPrimitive?.content
+        } catch (e: SerializationException) {
+            null
+        }
     }
 
     private fun Response.toAppError(): AppError {
