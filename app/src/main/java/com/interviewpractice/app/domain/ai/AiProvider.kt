@@ -1,6 +1,7 @@
 package com.interviewpractice.app.domain.ai
 
 import com.interviewpractice.app.core.common.AppError
+import com.interviewpractice.app.core.common.AppResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 
@@ -14,6 +15,9 @@ enum class AiProviderId(val displayName: String) {
     CLAUDE("Claude"),
     GEMINI("Gemini"),
 }
+
+/** One selectable model for a provider, shown in the model selector in AI settings. */
+data class AiModel(val id: String, val displayName: String)
 
 /** A single turn in a conversation sent to a provider. */
 data class ChatMessage(
@@ -69,4 +73,11 @@ interface AiProvider {
         config: ProviderConfig,
         messages: List<ChatMessage>,
     ): Flow<StreamEvent>
+
+    /**
+     * A minimal, non-streaming call used only to validate that [config] actually works — the key
+     * is accepted and the model id is valid. Used by the AI settings screen's "Test connection"
+     * action so a bad key surfaces immediately rather than on the first real practice session.
+     */
+    suspend fun testConnection(config: ProviderConfig): AppResult<Unit>
 }
