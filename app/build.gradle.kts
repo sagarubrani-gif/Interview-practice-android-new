@@ -130,6 +130,12 @@ dependencies {
     // reached yet.
     implementation(libs.vosk.android)
 
+    // Speaker embedding for diarization (Module 6/7): ONNX Runtime runs the ECAPA-TDNN model,
+    // kotlin_speech_features extracts the log mel-filterbank features it expects as input. See
+    // ARCHITECTURE.md "Voice engine and speaker detection".
+    implementation(libs.onnxruntime.android)
+    implementation(libs.kotlin.speech.features)
+
     // Persistence
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
