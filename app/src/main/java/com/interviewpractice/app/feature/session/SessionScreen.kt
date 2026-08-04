@@ -22,8 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -31,6 +29,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
@@ -47,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -58,10 +56,14 @@ import com.interviewpractice.app.domain.voice.SpeakerRole
 import com.interviewpractice.app.domain.voice.TranscriptEntry
 
 /**
- * Live practice session: speaker-labelled transcript, a persistent recording indicator, and the
- * role swap control.
+ * Live practice session: speaker-labelled transcript, a persistent recording indicator, and a
+ * read-out of who the app currently thinks is interviewing.
  *
- * The recording indicator is not decoration — ARCHITECTURE.md treats it as a standing constraint,
+ * There is no role control here by design — the interviewer is inferred from who is asking the
+ * questions, so trading places mid-session needs no interaction. The banner reports what was
+ * detected rather than offering a choice.
+ *
+ * The recording indicator is not decoration: ARCHITECTURE.md treats it as a standing constraint,
  * because continuous capture of a two-person conversation has to be visibly obvious to both people
  * for the whole time it is happening.
  */
@@ -74,6 +76,8 @@ fun SessionScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
+
+    LaunchedEffect(Unit) { viewModel.prepareModels() }
 
     LaunchedEffect(state.errorMessage) {
         state.errorMessage?.let { message ->
@@ -106,14 +110,6 @@ fun SessionScreen(
                         )
                     }
                 },
-                actions = {
-                    IconButton(onClick = viewModel::swapRoles) {
-                        Icon(
-                            imageVector = Icons.Outlined.SwapHoriz,
-                            contentDescription = "Swap interviewer and interviewee",
-                        )
-                    }
-                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     titleContentColor = MaterialTheme.colorScheme.onBackground,
@@ -128,7 +124,16 @@ fun SessionScreen(
                 .padding(horizontal = Spacing.md),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
-            RoleBanner(interviewer = state.interviewer)
+            if (!state.preparation.isReady) {
+                ModelPreparationCard(state.preparation)
+                return@Column
+            }
+
+            DetectionBanner(
+                interviewer = state.detectedInterviewer,
+                speakerCount = state.speakerCount,
+                isListening = state.isListening,
+            )
 
             if (state.isListening) {
                 RecordingIndicator()
@@ -142,7 +147,8 @@ fun SessionScreen(
                 if (state.transcript.isEmpty()) {
                     Text(
                         text = if (state.isListening) {
-                            "Listening… the transcript will appear here."
+                            "Listening… just start talking. The app works out who is who and " +
+                                "who is asking the questions."
                         } else {
                             "Start listening to begin the session."
                         },
@@ -167,7 +173,6 @@ fun SessionScreen(
                 onClick = {
                     if (state.isListening) viewModel.stopListening() else viewModel.startListening()
                 },
-                enabled = state.isEnrolled,
                 shape = MaterialTheme.shapes.medium,
                 colors = if (state.isListening) {
                     ButtonDefaults.buttonColors(
@@ -197,27 +202,73 @@ fun SessionScreen(
 }
 
 @Composable
-private fun RoleBanner(interviewer: SpeakerLabel) {
-    Row(
+private fun ModelPreparationCard(preparation: ModelPreparation) {
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
+        shape = MaterialTheme.shapes.large,
     ) {
-        AssistChip(
-            onClick = {},
-            label = {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(Spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md),
+        ) {
+            Text("Preparing speech models", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "A one-time download of about 65 MB. Everything runs on this device — " +
+                    "no audio is ever uploaded.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            val failure = preparation.failure
+            if (failure != null) {
                 Text(
-                    text = "${interviewer.displayName()} is interviewing",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = failure,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
                 )
-            },
-        )
-        Text(
-            text = "Only their questions get answers",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+            } else {
+                LinearProgressIndicator(
+                    progress = { preparation.progressPercent / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "${preparation.progressPercent}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
+}
+
+/** Reports what the app has worked out so far. Read-only — detection is automatic. */
+@Composable
+private fun DetectionBanner(
+    interviewer: SpeakerLabel?,
+    speakerCount: Int,
+    isListening: Boolean,
+) {
+    if (!isListening && speakerCount == 0) return
+
+    val message = when {
+        interviewer != null -> "${interviewer.displayName()} is asking the questions"
+        speakerCount >= 2 -> "Two voices detected — waiting for a question"
+        speakerCount == 1 -> "One voice so far…"
+        else -> "Listening for voices…"
+    }
+
+    Text(
+        text = message,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (interviewer != null) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        modifier = Modifier.padding(top = Spacing.xs),
+    )
 }
 
 /**
@@ -269,10 +320,7 @@ private fun PendingQuestionCard(question: String) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(Spacing.md)) {
-            Text(
-                text = "Question detected",
-                style = MaterialTheme.typography.labelMedium,
-            )
+            Text("Question detected", style = MaterialTheme.typography.labelMedium)
             Text(
                 text = question,
                 style = MaterialTheme.typography.bodyMedium,
@@ -307,7 +355,7 @@ private fun TranscriptRow(entry: TranscriptEntry) {
                 )
                 entry.role?.let { role ->
                     Text(
-                        text = if (role == SpeakerRole.INTERVIEWER) "interviewer" else "answering",
+                        text = if (role == SpeakerRole.INTERVIEWER) "asking" else "answering",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
