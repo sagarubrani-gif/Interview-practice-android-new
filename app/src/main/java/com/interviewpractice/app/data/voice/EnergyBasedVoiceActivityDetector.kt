@@ -18,7 +18,7 @@ import kotlin.math.sqrt
  * segments splitting on background noise.
  *
  * Stateful and single-session: create one instance per practice session via [reset], not per app
- * lifetime, since RMS thresholds and in-progress segment state must not leak between sessions.
+ * lifetime, since in-progress segment state must not leak between sessions.
  */
 @Singleton
 class EnergyBasedVoiceActivityDetector @Inject constructor() {
@@ -39,14 +39,23 @@ class EnergyBasedVoiceActivityDetector @Inject constructor() {
     }
 
     /**
+     * Whether a single frame carries speech, independent of segment accumulation.
+     *
+     * Exposed for enrollment, which needs to measure how much actual speech has been captured
+     * rather than how much wall-clock time has passed \u2014 a fixed timer that catches someone
+     * hesitating would build a voice print mostly out of silence. Stateless, so calling it does
+     * not disturb an in-progress segment.
+     */
+    fun isSpeechFrame(samples: ShortArray): Boolean = rms(samples) > SPEECH_RMS_THRESHOLD
+
+    /**
      * Feeds one frame of PCM samples. Returns a completed [SpeechSegment] the instant enough
      * trailing silence has been seen to close it out, or null while a segment is still being
      * accumulated (including while in silence between segments).
      */
     fun onFrame(samples: ShortArray): SpeechSegment? {
         val frameMillis = samples.size * 1000L / AudioConfig.SAMPLE_RATE
-        val rms = rms(samples)
-        val frameHasSpeech = rms > SPEECH_RMS_THRESHOLD
+        val frameHasSpeech = isSpeechFrame(samples)
 
         var completed: SpeechSegment? = null
 
