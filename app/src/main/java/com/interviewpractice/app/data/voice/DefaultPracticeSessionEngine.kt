@@ -5,9 +5,7 @@ import com.interviewpractice.app.domain.voice.AudioCaptureSource
 import com.interviewpractice.app.domain.voice.PracticeSessionEngine
 import com.interviewpractice.app.domain.voice.SessionEvent
 import com.interviewpractice.app.domain.voice.SpeakerEmbedder
-import com.interviewpractice.app.domain.voice.SpeakerEnrollment
 import com.interviewpractice.app.domain.voice.SpeakerLabel
-import com.interviewpractice.app.domain.voice.SpeakerMatcher
 import com.interviewpractice.app.domain.voice.SpeakerRole
 import com.interviewpractice.app.domain.voice.SpeechRecognitionEngine
 import com.interviewpractice.app.domain.voice.SpeechSegment
@@ -28,7 +26,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.firstOrNull
 
 /**
- * Live practice session pipeline.
+ * Live practice session pipeline, fully automatic.
  *
  * One microphone stream is fanned out rather than opened twice — Android only permits a single
  * recorder, which is the constraint that ruled out `SpeechRecognizer` in the first place (see
@@ -36,9 +34,10 @@ import kotlinx.coroutines.flow.firstOrNull
  * concurrently, since neither depends on the other and running them in sequence would add the
  * slower one's latency to every utterance.
  *
- * Only utterances from whoever currently holds [SpeakerRole.INTERVIEWER] are emitted as
- * [SessionEvent.Answerable]. That gate is the entire point of speaker detection here: in a mock
- * interview both people talk, and generating an answer every time the interviewee speaks would
+ * Speakers are discovered by [OnlineSpeakerClusterer] as they talk, and the interviewer is
+ * inferred by [InterviewerRoleInferencer] from who is actually asking questions. Only the
+ * interviewer's questions produce [SessionEvent.Answerable] — that gate is the entire point of
+ * speaker detection here: in a mock interview both people talk, and answering everything would
  * make the feature useless.
  */
 @Singleton
@@ -47,6 +46,8 @@ class DefaultPracticeSessionEngine @Inject constructor(
     private val recognitionEngine: SpeechRecognitionEngine,
     private val embedder: SpeakerEmbedder,
     private val intentClassifier: UtteranceIntentClassifier,
+    private val clusterer: OnlineSpeakerClusterer,
+    private val roleInferencer: InterviewerRoleInferencer,
 ) : PracticeSessionEngine {
 
     // extraBufferCapacity so a slow collector cannot stall the audio pipeline; dropping a
@@ -57,29 +58,26 @@ class DefaultPracticeSessionEngine @Inject constructor(
     private val _isListening = MutableStateFlow(false)
     override val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
 
-    private val _interviewer = MutableStateFlow(SpeakerLabel.SPEAKER_ONE)
-    override val interviewer: StateFlow<SpeakerLabel> = _interviewer.asStateFlow()
+    private val _detectedInterviewer = MutableStateFlow<SpeakerLabel?>(null)
+    override val detectedInterviewer: StateFlow<SpeakerLabel?> = _detectedInterviewer.asStateFlow()
+
+    private val _speakerCount = MutableStateFlow(0)
+    override val speakerCount: StateFlow<Int> = _speakerCount.asStateFlow()
 
     // Context the intent classifier needs to tell a follow-up from a fresh question.
     private var hasActiveAnswer = false
     private var lastQuestionAtMillis = 0L
 
-    override fun swapRoles() {
-        _interviewer.value = when (_interviewer.value) {
-            SpeakerLabel.SPEAKER_ONE -> SpeakerLabel.SPEAKER_TWO
-            else -> SpeakerLabel.SPEAKER_ONE
-        }
-    }
-
-    override fun setInterviewer(speaker: SpeakerLabel) {
-        if (speaker != SpeakerLabel.UNKNOWN) _interviewer.value = speaker
-    }
-
-    override suspend fun start(enrollment: SpeakerEnrollment) {
+    override suspend fun start() {
         val detector = EnergyBasedVoiceActivityDetector()
         detector.reset()
+        clusterer.reset()
+        roleInferencer.reset()
+
         hasActiveAnswer = false
         lastQuestionAtMillis = 0L
+        _detectedInterviewer.value = null
+        _speakerCount.value = 0
 
         _isListening.value = true
         try {
@@ -91,9 +89,7 @@ class DefaultPracticeSessionEngine @Inject constructor(
 
                     is AppResult.Success -> {
                         val segment = detector.onFrame(result.data)
-                        if (segment != null) {
-                            processSegment(segment, enrollment)
-                        }
+                        if (segment != null) processSegment(segment)
                     }
 
                     AppResult.Loading -> Unit
@@ -109,10 +105,7 @@ class DefaultPracticeSessionEngine @Inject constructor(
      * they are independent, and serialising them would make every utterance wait for the sum of
      * both rather than the slower of the two.
      */
-    private suspend fun processSegment(
-        segment: SpeechSegment,
-        enrollment: SpeakerEnrollment,
-    ) = coroutineScope {
+    private suspend fun processSegment(segment: SpeechSegment) = coroutineScope {
         val transcriptDeferred = async {
             recognitionEngine.transcribe(segment).firstOrNull()
         }
@@ -125,12 +118,28 @@ class DefaultPracticeSessionEngine @Inject constructor(
         if (text.isBlank()) return@coroutineScope
 
         val speaker = embedding
-            ?.let { SpeakerMatcher.match(it, enrollment) }
+            ?.let { clusterer.assign(it) }
             ?: SpeakerLabel.UNKNOWN
+        _speakerCount.value = clusterer.speakerCount()
 
-        val role = when (speaker) {
-            SpeakerLabel.UNKNOWN -> null
-            _interviewer.value -> SpeakerRole.INTERVIEWER
+        // Intent is classified for every utterance, not just the interviewer's, because role
+        // inference needs to know who is asking questions before it can decide who is asking
+        // the most of them.
+        val elapsed = segment.endedAtMillis - lastQuestionAtMillis
+        val intent = intentClassifier.classify(
+            text = text,
+            hasActiveAnswer = hasActiveAnswer,
+            millisSinceLastQuestion = elapsed,
+        )
+        val wasQuestion = intent != UtteranceIntent.CHATTER
+
+        roleInferencer.record(speaker, wasQuestion)
+        val interviewer = roleInferencer.currentInterviewer()
+        _detectedInterviewer.value = interviewer
+
+        val role = when {
+            speaker == SpeakerLabel.UNKNOWN || interviewer == null -> null
+            speaker == interviewer -> SpeakerRole.INTERVIEWER
             else -> SpeakerRole.INTERVIEWEE
         }
 
@@ -146,18 +155,10 @@ class DefaultPracticeSessionEngine @Inject constructor(
             ),
         )
 
-        // An unattributable utterance is deliberately not answered. Guessing wrong here would
-        // generate an answer to the interviewee's own words, which is worse than staying quiet.
-        if (role != SpeakerRole.INTERVIEWER) return@coroutineScope
-
-        val elapsed = segment.endedAtMillis - lastQuestionAtMillis
-        val intent = intentClassifier.classify(
-            text = text,
-            hasActiveAnswer = hasActiveAnswer,
-            millisSinceLastQuestion = elapsed,
-        )
-
-        if (intent == UtteranceIntent.CHATTER) return@coroutineScope
+        // Only the interviewer's questions are answered. An unattributable utterance is
+        // deliberately not answered either: guessing wrong would generate an answer to the
+        // interviewee's own words, which is worse than staying quiet.
+        if (role != SpeakerRole.INTERVIEWER || !wasQuestion) return@coroutineScope
 
         if (intent == UtteranceIntent.NEW_QUESTION) {
             lastQuestionAtMillis = segment.endedAtMillis

@@ -20,12 +20,12 @@ sealed interface SessionEvent {
 
 /**
  * Drives a live practice session: one microphone stream fanned out to transcription and speaker
- * matching, emitting labelled transcript entries and flagging which of them are questions worth
+ * detection, emitting labelled transcript entries and flagging which of them are questions worth
  * answering.
  *
- * Role assignment lives here rather than in the UI because it is what gates answer generation —
- * only the current interviewer's utterances are answerable, which is the whole reason speaker
- * detection exists in this app.
+ * Fully automatic. There is no enrolment step and no manual role control: speakers are discovered
+ * as they talk, and whoever is asking the questions is treated as the interviewer, continuously
+ * re-evaluated so a mid-session swap is picked up without anyone pressing anything.
  */
 interface PracticeSessionEngine {
 
@@ -33,17 +33,12 @@ interface PracticeSessionEngine {
 
     val isListening: StateFlow<Boolean>
 
-    /** Which enrolled speaker currently holds [SpeakerRole.INTERVIEWER]. */
-    val interviewer: StateFlow<SpeakerLabel>
+    /** Whoever is currently asking the questions, or null before anyone has asked one. */
+    val detectedInterviewer: StateFlow<SpeakerLabel?>
 
-    /** Swaps who is interviewing. Used when the two participants trade places mid-session. */
-    fun swapRoles()
+    /** How many distinct voices have been heard so far (0, 1 or 2). */
+    val speakerCount: StateFlow<Int>
 
-    fun setInterviewer(speaker: SpeakerLabel)
-
-    /**
-     * Starts listening. Collects until cancelled; [enrollment] supplies the two reference voice
-     * prints utterances are matched against.
-     */
-    suspend fun start(enrollment: SpeakerEnrollment)
+    /** Starts listening. Collects until the calling coroutine is cancelled. */
+    suspend fun start()
 }
