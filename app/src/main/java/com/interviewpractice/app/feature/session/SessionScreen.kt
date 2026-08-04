@@ -12,21 +12,29 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -46,6 +54,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -56,10 +66,10 @@ import com.interviewpractice.app.domain.voice.SpeakerRole
 import com.interviewpractice.app.domain.voice.TranscriptEntry
 
 /**
- * Live practice session: speaker-labelled transcript, a persistent recording indicator, and a
- * read-out of who the app currently thinks is interviewing.
+ * Live practice session: speaker-labelled transcript, streamed model answers, a persistent
+ * recording indicator, and a text input for asking directly.
  *
- * There is no role control here by design — the interviewer is inferred from who is asking the
+ * There is no role control by design — the interviewer is inferred from who is asking the
  * questions, so trading places mid-session needs no interaction. The banner reports what was
  * detected rather than offering a choice.
  *
@@ -71,6 +81,7 @@ import com.interviewpractice.app.domain.voice.TranscriptEntry
 @Composable
 fun SessionScreen(
     onBack: () -> Unit = {},
+    onOpenAiSettings: () -> Unit = {},
     viewModel: SessionViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -86,7 +97,6 @@ fun SessionScreen(
         }
     }
 
-    // Follow the newest line as the transcript grows.
     LaunchedEffect(state.transcript.size) {
         if (state.transcript.isNotEmpty()) {
             listState.animateScrollToItem(state.transcript.lastIndex)
@@ -121,6 +131,7 @@ fun SessionScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .imePadding()
                 .padding(horizontal = Spacing.md),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
@@ -135,12 +146,18 @@ fun SessionScreen(
                 isListening = state.isListening,
             )
 
-            if (state.isListening) {
-                RecordingIndicator()
+            if (state.isListening) RecordingIndicator()
+
+            if (!state.hasAiProvider) {
+                NoProviderCard(onOpenAiSettings)
             }
 
             state.pendingAnswer?.let { pending ->
-                PendingQuestionCard(question = pending.question)
+                AnswerCard(
+                    pending = pending,
+                    onRegenerate = viewModel::regenerate,
+                    onDismiss = viewModel::dismissAnswer,
+                )
             }
 
             Box(modifier = Modifier.weight(1f)) {
@@ -150,7 +167,7 @@ fun SessionScreen(
                             "Listening… just start talking. The app works out who is who and " +
                                 "who is asking the questions."
                         } else {
-                            "Start listening to begin the session."
+                            "Start listening, or type a question below."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -169,6 +186,8 @@ fun SessionScreen(
                 }
             }
 
+            SessionInputBar(onSubmit = viewModel::askManually)
+
             Button(
                 onClick = {
                     if (state.isListening) viewModel.stopListening() else viewModel.startListening()
@@ -184,18 +203,147 @@ fun SessionScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = Spacing.md),
+                    .padding(vertical = Spacing.sm),
             ) {
                 Icon(
-                    imageVector = if (state.isListening) {
-                        Icons.Outlined.Stop
-                    } else {
-                        Icons.Outlined.Mic
-                    },
+                    imageVector = if (state.isListening) Icons.Outlined.Stop else Icons.Outlined.Mic,
                     contentDescription = null,
                     modifier = Modifier.padding(end = Spacing.sm),
                 )
                 Text(if (state.isListening) "Stop listening" else "Start listening")
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoProviderCard(onOpenAiSettings: () -> Unit) {
+    OutlinedCard(
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(Spacing.md)) {
+            Text(
+                text = "No AI provider configured",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = "Questions will still be transcribed, but answers need a provider key.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = Spacing.xs),
+            )
+            Button(
+                onClick = onOpenAiSettings,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.padding(top = Spacing.sm),
+            ) {
+                Text("Add a key")
+            }
+        }
+    }
+}
+
+/**
+ * The generated model answer, streamed in as it arrives.
+ *
+ * Capped in height and independently scrollable so a long answer cannot push the transcript off
+ * screen — during a live session both need to stay visible at once.
+ */
+@Composable
+private fun AnswerCard(
+    pending: PendingAnswer,
+    onRegenerate: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val clipboardManager = LocalClipboardManager.current
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(Spacing.md)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Question",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Row {
+                    if (pending.answer.isNotBlank()) {
+                        IconButton(onClick = {
+                            clipboardManager.setText(AnnotatedString(pending.answer))
+                        }) {
+                            Icon(
+                                imageVector = Icons.Outlined.ContentCopy,
+                                contentDescription = "Copy answer",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    IconButton(onClick = onRegenerate) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = "Regenerate",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Dismiss",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = pending.question,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.sm))
+
+            when {
+                pending.error != null -> Text(
+                    text = pending.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+
+                pending.answer.isBlank() && pending.isGenerating -> Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Thinking…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = Spacing.sm),
+                    )
+                }
+
+                else -> Text(
+                    text = pending.answer,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
             }
         }
     }
@@ -271,10 +419,6 @@ private fun DetectionBanner(
     )
 }
 
-/**
- * Persistent, animated indicator that the microphone is live. Deliberately prominent: both people
- * in the room should be able to see at a glance that recording is happening.
- */
 @Composable
 private fun RecordingIndicator() {
     val transition = rememberInfiniteTransition(label = "recording")
@@ -306,27 +450,6 @@ private fun RecordingIndicator() {
             fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(start = Spacing.sm),
         )
-    }
-}
-
-@Composable
-private fun PendingQuestionCard(question: String) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(Spacing.md)) {
-            Text("Question detected", style = MaterialTheme.typography.labelMedium)
-            Text(
-                text = question,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(top = Spacing.xs),
-            )
-        }
     }
 }
 
