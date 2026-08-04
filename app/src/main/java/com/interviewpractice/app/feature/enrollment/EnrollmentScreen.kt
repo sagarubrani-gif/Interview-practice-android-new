@@ -29,7 +29,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -105,6 +104,7 @@ fun EnrollmentScreen(
                 label = "Speaker 1",
                 speaker = SpeakerLabel.SPEAKER_ONE,
                 enrollment = state.enrollment,
+                isEnrolled = SpeakerLabel.SPEAKER_ONE in state.enrolledSpeakers,
                 onRecord = { viewModel.enroll(SpeakerLabel.SPEAKER_ONE) },
             )
 
@@ -112,6 +112,7 @@ fun EnrollmentScreen(
                 label = "Speaker 2",
                 speaker = SpeakerLabel.SPEAKER_TWO,
                 enrollment = state.enrollment,
+                isEnrolled = SpeakerLabel.SPEAKER_TWO in state.enrolledSpeakers,
                 onRecord = { viewModel.enroll(SpeakerLabel.SPEAKER_TWO) },
             )
 
@@ -171,16 +172,21 @@ private fun ModelPreparationCard(preparation: ModelPreparation) {
     }
 }
 
+/**
+ * @param isEnrolled whether this speaker already has a stored voice print. Comes from the
+ *   enroller's persistent set rather than from [enrollment], which is momentary — deriving it from
+ *   the current state would make Speaker 1's tick vanish the instant Speaker 2 starts recording.
+ */
 @Composable
 private fun SpeakerEnrollmentCard(
     label: String,
     speaker: SpeakerLabel,
     enrollment: EnrollmentState,
+    isEnrolled: Boolean,
     onRecord: () -> Unit,
 ) {
     val isRecordingThis = enrollment is EnrollmentState.Recording && enrollment.speaker == speaker
     val isWaitingThis = enrollment is EnrollmentState.WaitingFor && enrollment.speaker == speaker
-    val isCaptured = enrollment.hasCaptured(speaker)
     val anotherIsBusy = enrollment.isBusy() && !isRecordingThis && !isWaitingThis
 
     val secondsCaptured = (enrollment as? EnrollmentState.Recording)
@@ -205,7 +211,7 @@ private fun SpeakerEnrollmentCard(
             ) {
                 Text(label, style = MaterialTheme.typography.titleMedium)
 
-                if (isCaptured) {
+                if (isEnrolled) {
                     Icon(
                         imageVector = Icons.Outlined.CheckCircle,
                         contentDescription = "Recorded",
@@ -215,12 +221,7 @@ private fun SpeakerEnrollmentCard(
             }
 
             when {
-                isCaptured -> Text(
-                    text = "Voice print saved",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
+                // Recording state takes precedence over enrolled, so re-recording shows progress.
                 isRecordingThis || isWaitingThis -> {
                     val progress = (secondsCaptured / SpeakerEnroller.REQUIRED_SPEECH_SECONDS)
                         .coerceIn(0f, 1f)
@@ -256,6 +257,12 @@ private fun SpeakerEnrollmentCard(
                     )
                 }
 
+                isEnrolled -> Text(
+                    text = "Voice print saved",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
                 else -> Button(
                     onClick = onRecord,
                     enabled = !anotherIsBusy,
@@ -274,13 +281,6 @@ private fun SpeakerEnrollmentCard(
             }
         }
     }
-}
-
-/** Whether [speaker] already has a stored voice print in this enrollment state. */
-private fun EnrollmentState.hasCaptured(speaker: SpeakerLabel): Boolean = when (this) {
-    is EnrollmentState.Captured -> this.speaker == speaker
-    is EnrollmentState.Complete -> true
-    else -> false
 }
 
 /** Whether an enrollment is currently in flight, so the other card's button is disabled. */
