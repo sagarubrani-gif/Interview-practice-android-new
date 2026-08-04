@@ -36,7 +36,7 @@ object Route {
     const val AI_SETTINGS = "ai_settings"
 
     // Practice session flow: consent, then straight into the session. There is no enrolment step
-    // — speakers are discovered automatically as they talk.
+    // -- speakers are discovered automatically as they talk.
     const val VOICE_CONSENT = "voice_consent"
     const val PRACTICE_SESSION = "practice_session"
 }
@@ -135,7 +135,10 @@ fun InterviewPracticeNavHost(
         }
 
         composable(Route.PRACTICE_SESSION) {
-            SessionScreen(onBack = { navController.popBackStack() })
+            SessionScreen(
+                onBack = { navController.popBackStack() },
+                onOpenAiSettings = { navController.navigate(Route.AI_SETTINGS) },
+            )
         }
 
         composable(Route.HOME) {
