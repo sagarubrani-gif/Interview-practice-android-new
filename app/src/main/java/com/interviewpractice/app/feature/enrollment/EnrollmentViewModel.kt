@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -35,11 +34,7 @@ data class ModelPreparation(
 
     /** Combined progress across both downloads, for a single progress bar. */
     val progressPercent: Int
-        get() {
-            val speech = percentOf(speechModel)
-            val speaker = percentOf(speakerModel)
-            return (speech + speaker) / 2
-        }
+        get() = (percentOf(speechModel) + percentOf(speakerModel)) / 2
 
     private fun percentOf(state: ModelState): Int = when (state) {
         ModelState.Ready -> 100
@@ -52,12 +47,8 @@ data class ModelPreparation(
 data class EnrollmentUiState(
     val preparation: ModelPreparation = ModelPreparation(),
     val enrollment: EnrollmentState = EnrollmentState.Idle,
+    val enrolledSpeakers: Set<SpeakerLabel> = emptySet(),
 ) {
-    val speakerOneDone: Boolean
-        get() = enrollment is EnrollmentState.Captured &&
-            enrollment.speaker == SpeakerLabel.SPEAKER_ONE ||
-            enrollment is EnrollmentState.Complete
-
     val isComplete: Boolean
         get() = enrollment is EnrollmentState.Complete
 }
@@ -78,10 +69,12 @@ class EnrollmentViewModel @Inject constructor(
                 speechModelManager.state,
                 speakerModelManager.state,
                 enroller.state,
-            ) { speech, speaker, enrollment ->
+                enroller.enrolledSpeakers,
+            ) { speech, speaker, enrollment, enrolled ->
                 EnrollmentUiState(
                     preparation = ModelPreparation(speech, speaker),
                     enrollment = enrollment,
+                    enrolledSpeakers = enrolled,
                 )
             }.collect { state -> _uiState.value = state }
         }

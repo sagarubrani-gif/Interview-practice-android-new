@@ -34,6 +34,9 @@ class DefaultSpeakerEnroller @Inject constructor(
     private val _state = MutableStateFlow<EnrollmentState>(EnrollmentState.Idle)
     override val state: StateFlow<EnrollmentState> = _state.asStateFlow()
 
+    private val _enrolledSpeakers = MutableStateFlow<Set<SpeakerLabel>>(emptySet())
+    override val enrolledSpeakers: StateFlow<Set<SpeakerLabel>> = _enrolledSpeakers.asStateFlow()
+
     private var speakerOne: SpeakerEmbedding? = null
     private var speakerTwo: SpeakerEmbedding? = null
 
@@ -46,6 +49,7 @@ class DefaultSpeakerEnroller @Inject constructor(
     override fun reset() {
         speakerOne = null
         speakerTwo = null
+        _enrolledSpeakers.value = emptySet()
         _state.value = EnrollmentState.Idle
     }
 
@@ -125,6 +129,7 @@ class DefaultSpeakerEnroller @Inject constructor(
             SpeakerLabel.UNKNOWN -> Unit
         }
 
+        _enrolledSpeakers.value = _enrolledSpeakers.value + speaker
         _state.value = EnrollmentState.Captured(speaker)
 
         completedEnrollment()?.let { enrollment ->
