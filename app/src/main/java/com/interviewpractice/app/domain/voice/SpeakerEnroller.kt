@@ -2,7 +2,13 @@ package com.interviewpractice.app.domain.voice
 
 import kotlinx.coroutines.flow.Flow
 
-/** Progress through the two-person enrollment flow at the start of a practice session. */
+/**
+ * Progress through the two-person enrollment flow at the start of a practice session.
+ *
+ * These states are transient: once Speaker 2 begins recording, the state moves on from Speaker 1's
+ * [Captured]. Which speakers already have a stored voice print is therefore tracked separately in
+ * [SpeakerEnroller.enrolledSpeakers], not inferred from the current state.
+ */
 sealed interface EnrollmentState {
     data object Idle : EnrollmentState
 
@@ -31,6 +37,14 @@ sealed interface EnrollmentState {
 interface SpeakerEnroller {
 
     val state: Flow<EnrollmentState>
+
+    /**
+     * Which speakers currently have a stored voice print.
+     *
+     * Separate from [state] because that is momentary — the UI needs to keep showing Speaker 1 as
+     * done while Speaker 2 is mid-recording, which a transient state cannot express.
+     */
+    val enrolledSpeakers: Flow<Set<SpeakerLabel>>
 
     /**
      * Runs enrollment for one speaker, collecting audio until [REQUIRED_SPEECH_SECONDS] of actual
