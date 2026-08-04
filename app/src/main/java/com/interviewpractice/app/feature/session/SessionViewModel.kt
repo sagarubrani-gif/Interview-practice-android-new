@@ -2,10 +2,12 @@ package com.interviewpractice.app.feature.session
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.interviewpractice.app.data.voice.EcapaModelManager
+import com.interviewpractice.app.domain.voice.ModelState
 import com.interviewpractice.app.domain.voice.PracticeSessionEngine
 import com.interviewpractice.app.domain.voice.SessionEvent
-import com.interviewpractice.app.domain.voice.SpeakerEnroller
 import com.interviewpractice.app.domain.voice.SpeakerLabel
+import com.interviewpractice.app.domain.voice.SpeechModelManager
 import com.interviewpractice.app.domain.voice.TranscriptEntry
 import com.interviewpractice.app.domain.voice.UtteranceIntent
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -14,6 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -24,19 +27,47 @@ data class PendingAnswer(
     val isGenerating: Boolean = false,
 )
 
+/**
+ * Progress of the two on-device model downloads. Both are fetched on first use rather than
+ * bundled, so the very first session has a one-time setup step that later ones do not.
+ */
+data class ModelPreparation(
+    val speechModel: ModelState = ModelState.NotDownloaded,
+    val speakerModel: ModelState = ModelState.NotDownloaded,
+) {
+    val isReady: Boolean
+        get() = speechModel == ModelState.Ready && speakerModel == ModelState.Ready
+
+    val failure: String?
+        get() = (speechModel as? ModelState.Failed)?.message
+            ?: (speakerModel as? ModelState.Failed)?.message
+
+    val progressPercent: Int
+        get() = (percentOf(speechModel) + percentOf(speakerModel)) / 2
+
+    private fun percentOf(state: ModelState): Int = when (state) {
+        ModelState.Ready -> 100
+        ModelState.Unzipping -> 95
+        is ModelState.Downloading -> state.progressPercent
+        else -> 0
+    }
+}
+
 data class SessionUiState(
+    val preparation: ModelPreparation = ModelPreparation(),
     val isListening: Boolean = false,
-    val interviewer: SpeakerLabel = SpeakerLabel.SPEAKER_ONE,
+    val detectedInterviewer: SpeakerLabel? = null,
+    val speakerCount: Int = 0,
     val transcript: List<TranscriptEntry> = emptyList(),
     val pendingAnswer: PendingAnswer? = null,
     val errorMessage: String? = null,
-    val isEnrolled: Boolean = false,
 )
 
 @HiltViewModel
 class SessionViewModel @Inject constructor(
     private val engine: PracticeSessionEngine,
-    private val enroller: SpeakerEnroller,
+    private val speechModelManager: SpeechModelManager,
+    private val speakerModelManager: EcapaModelManager,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SessionUiState())
@@ -45,17 +76,24 @@ class SessionViewModel @Inject constructor(
     private var listeningJob: Job? = null
 
     init {
-        _uiState.update { it.copy(isEnrolled = enroller.completedEnrollment() != null) }
-
         viewModelScope.launch {
-            engine.isListening.collect { listening ->
-                _uiState.update { it.copy(isListening = listening) }
-            }
-        }
-
-        viewModelScope.launch {
-            engine.interviewer.collect { who ->
-                _uiState.update { it.copy(interviewer = who) }
+            combine(
+                speechModelManager.state,
+                speakerModelManager.state,
+                engine.isListening,
+                engine.detectedInterviewer,
+                engine.speakerCount,
+            ) { speech, speaker, listening, interviewer, count ->
+                Snapshot(ModelPreparation(speech, speaker), listening, interviewer, count)
+            }.collect { snapshot ->
+                _uiState.update {
+                    it.copy(
+                        preparation = snapshot.preparation,
+                        isListening = snapshot.isListening,
+                        detectedInterviewer = snapshot.interviewer,
+                        speakerCount = snapshot.speakerCount,
+                    )
+                }
             }
         }
 
@@ -63,6 +101,13 @@ class SessionViewModel @Inject constructor(
             engine.events.collect { event -> onEvent(event) }
         }
     }
+
+    private data class Snapshot(
+        val preparation: ModelPreparation,
+        val isListening: Boolean,
+        val interviewer: SpeakerLabel?,
+        val speakerCount: Int,
+    )
 
     private fun onEvent(event: SessionEvent) {
         when (event) {
@@ -90,16 +135,21 @@ class SessionViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Downloads both models if needed. Sequential rather than concurrent: together they are ~65 MB
+     * and running both at once on a phone connection makes each slower and the progress bar
+     * jumpier, for no real gain.
+     */
+    fun prepareModels() {
+        viewModelScope.launch {
+            speechModelManager.ensureModelReady()
+            speakerModelManager.ensureModelReady()
+        }
+    }
+
     fun startListening() {
         if (listeningJob?.isActive == true) return
-
-        val enrollment = enroller.completedEnrollment()
-        if (enrollment == null) {
-            _uiState.update { it.copy(errorMessage = "Voice setup is not complete") }
-            return
-        }
-
-        listeningJob = viewModelScope.launch { engine.start(enrollment) }
+        listeningJob = viewModelScope.launch { engine.start() }
     }
 
     /**
@@ -111,8 +161,6 @@ class SessionViewModel @Inject constructor(
         listeningJob?.cancel()
         listeningJob = null
     }
-
-    fun swapRoles() = engine.swapRoles()
 
     fun consumeError() {
         _uiState.update { it.copy(errorMessage = null) }
