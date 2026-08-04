@@ -16,12 +16,15 @@ import androidx.navigation.compose.rememberNavController
 import com.interviewpractice.app.core.ui.findActivity
 import com.interviewpractice.app.feature.aisettings.AiSettingsScreen
 import com.interviewpractice.app.feature.auth.AuthScreen
+import com.interviewpractice.app.feature.enrollment.EnrollmentScreen
 import com.interviewpractice.app.feature.home.HomeScreen
 import com.interviewpractice.app.feature.interviewsetup.InterviewSetupScreen
 import com.interviewpractice.app.feature.profile.ProfileScreen
 import com.interviewpractice.app.feature.session.SessionGateViewModel
+import com.interviewpractice.app.feature.session.SessionScreen
 import com.interviewpractice.app.feature.session.SessionState
 import com.interviewpractice.app.feature.splash.SplashScreen
+import com.interviewpractice.app.feature.voiceconsent.VoiceConsentScreen
 
 /** Route constants. Kept as a single object so no screen has to hard-code a peer's route string. */
 object Route {
@@ -32,6 +35,11 @@ object Route {
     const val PROFILE_EDIT = "profile_edit"
     const val INTERVIEW_SETUP = "interview_setup"
     const val AI_SETTINGS = "ai_settings"
+
+    // Practice session flow: consent -> voice enrolment -> live session.
+    const val VOICE_CONSENT = "voice_consent"
+    const val ENROLLMENT = "enrollment"
+    const val PRACTICE_SESSION = "practice_session"
 }
 
 // Destinations reached by forward navigation from Home rather than by a session-state change.
@@ -40,6 +48,9 @@ private val FORWARD_ONLY_ROUTES = setOf(
     Route.PROFILE_EDIT,
     Route.INTERVIEW_SETUP,
     Route.AI_SETTINGS,
+    Route.VOICE_CONSENT,
+    Route.ENROLLMENT,
+    Route.PRACTICE_SESSION,
 )
 
 @Composable
@@ -112,8 +123,37 @@ fun InterviewPracticeNavHost(
             AiSettingsScreen(onBack = { navController.popBackStack() })
         }
 
+        composable(Route.VOICE_CONSENT) {
+            VoiceConsentScreen(
+                onConsentGranted = {
+                    // Consent is replaced rather than stacked: returning to it after granting
+                    // the microphone permission would be a dead end.
+                    navController.navigate(Route.ENROLLMENT) {
+                        popUpTo(Route.VOICE_CONSENT) { inclusive = true }
+                    }
+                },
+                onDeclined = { navController.popBackStack() },
+            )
+        }
+
+        composable(Route.ENROLLMENT) {
+            EnrollmentScreen(
+                onEnrolled = {
+                    navController.navigate(Route.PRACTICE_SESSION) {
+                        popUpTo(Route.ENROLLMENT) { inclusive = true }
+                    }
+                },
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(Route.PRACTICE_SESSION) {
+            SessionScreen(onBack = { navController.popBackStack() })
+        }
+
         composable(Route.HOME) {
             HomeScreen(
+                onStartSession = { navController.navigate(Route.VOICE_CONSENT) },
                 onEditProfile = { navController.navigate(Route.PROFILE_EDIT) },
                 onOpenInterviewSetup = { navController.navigate(Route.INTERVIEW_SETUP) },
                 onOpenAiSettings = { navController.navigate(Route.AI_SETTINGS) },
