@@ -16,7 +16,6 @@ import androidx.navigation.compose.rememberNavController
 import com.interviewpractice.app.core.ui.findActivity
 import com.interviewpractice.app.feature.aisettings.AiSettingsScreen
 import com.interviewpractice.app.feature.auth.AuthScreen
-import com.interviewpractice.app.feature.enrollment.EnrollmentScreen
 import com.interviewpractice.app.feature.home.HomeScreen
 import com.interviewpractice.app.feature.interviewsetup.InterviewSetupScreen
 import com.interviewpractice.app.feature.profile.ProfileScreen
@@ -36,9 +35,9 @@ object Route {
     const val INTERVIEW_SETUP = "interview_setup"
     const val AI_SETTINGS = "ai_settings"
 
-    // Practice session flow: consent -> voice enrolment -> live session.
+    // Practice session flow: consent, then straight into the session. There is no enrolment step
+    // — speakers are discovered automatically as they talk.
     const val VOICE_CONSENT = "voice_consent"
-    const val ENROLLMENT = "enrollment"
     const val PRACTICE_SESSION = "practice_session"
 }
 
@@ -49,7 +48,6 @@ private val FORWARD_ONLY_ROUTES = setOf(
     Route.INTERVIEW_SETUP,
     Route.AI_SETTINGS,
     Route.VOICE_CONSENT,
-    Route.ENROLLMENT,
     Route.PRACTICE_SESSION,
 )
 
@@ -128,22 +126,11 @@ fun InterviewPracticeNavHost(
                 onConsentGranted = {
                     // Consent is replaced rather than stacked: returning to it after granting
                     // the microphone permission would be a dead end.
-                    navController.navigate(Route.ENROLLMENT) {
+                    navController.navigate(Route.PRACTICE_SESSION) {
                         popUpTo(Route.VOICE_CONSENT) { inclusive = true }
                     }
                 },
                 onDeclined = { navController.popBackStack() },
-            )
-        }
-
-        composable(Route.ENROLLMENT) {
-            EnrollmentScreen(
-                onEnrolled = {
-                    navController.navigate(Route.PRACTICE_SESSION) {
-                        popUpTo(Route.ENROLLMENT) { inclusive = true }
-                    }
-                },
-                onBack = { navController.popBackStack() },
             )
         }
 
