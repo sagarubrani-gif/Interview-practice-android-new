@@ -40,12 +40,15 @@ import okhttp3.Response
 /**
  * Google Gemini, consumed as an SSE stream.
  *
- * Two shape differences from the other providers worth flagging: the API key is a URL query
- * parameter rather than a header, and Gemini has no distinct system role - a system prompt is
- * folded into the first user turn, since `generateContent` only recognises `user` and `model`.
- * Each SSE payload here is a full partial response object; the emitted text for that chunk is
- * read fresh from `candidates[0].content.parts[0].text` each time. Unlike OpenAI/Claude, this is
- * already just the new piece for that chunk, not the cumulative text so far.
+ * The API key travels in an `x-goog-api-key` header rather than a `?key=` query parameter. Both
+ * are accepted by Google, but a key in a URL ends up in proxy logs, crash reports and anywhere
+ * else the request line is recorded — a header does not. This is also the form that was verified
+ * working in the earlier prototype of this app.
+ *
+ * Gemini has no distinct system role, so a system prompt is folded into the first user turn:
+ * `generateContent` only recognises `user` and `model`. Each SSE payload is a full partial
+ * response object, and the text read from it is already just the new piece for that chunk, not
+ * the cumulative text so far.
  */
 @Singleton
 class GeminiProvider @Inject constructor(
@@ -62,11 +65,11 @@ class GeminiProvider @Inject constructor(
         val url = "$BASE_URL/${config.model}:streamGenerateContent".toHttpUrl()
             .newBuilder()
             .addQueryParameter("alt", "sse")
-            .addQueryParameter("key", config.apiKey)
             .build()
 
         val request = Request.Builder()
             .url(url)
+            .addHeader(API_KEY_HEADER, config.apiKey)
             .addHeader("Content-Type", "application/json")
             .post(
                 buildPayload(messages).toString()
@@ -122,16 +125,20 @@ class GeminiProvider @Inject constructor(
     override suspend fun testConnection(config: ProviderConfig): AppResult<Unit> =
         withContext(Dispatchers.IO) {
             try {
-                // Non-streaming endpoint for the test: no streamGenerateContent, no alt=sse.
-                val url = "$BASE_URL/${config.model}:generateContent".toHttpUrl()
+                // Deliberately the STREAMING endpoint, matching what a real answer uses. Testing
+                // against :generateContent proved misleading: a model can accept a one-shot
+                // request and still fail when streamed, so the test reported success for a
+                // configuration that could not actually answer anything.
+                val url = "$BASE_URL/${config.model}:streamGenerateContent".toHttpUrl()
                     .newBuilder()
-                    .addQueryParameter("key", config.apiKey)
+                    .addQueryParameter("alt", "sse")
                     .build()
 
                 val payload = buildPayload(listOf(ChatMessage(ChatMessage.Role.USER, "ping")))
 
                 val request = Request.Builder()
                     .url(url)
+                    .addHeader(API_KEY_HEADER, config.apiKey)
                     .addHeader("Content-Type", "application/json")
                     .post(payload.toString().toRequestBody("application/json".toMediaType()))
                     .build()
@@ -152,16 +159,19 @@ class GeminiProvider @Inject constructor(
         withContext(Dispatchers.IO) {
             val url = BASE_URL.toHttpUrl()
                 .newBuilder()
-                .addQueryParameter("key", apiKey)
                 .addQueryParameter("pageSize", "200")
                 .build()
 
-            val request = Request.Builder().url(url).get().build()
+            val request = Request.Builder()
+                .url(url)
+                .addHeader(API_KEY_HEADER, apiKey)
+                .get()
+                .build()
 
             fetchModels(httpClient, request, json) { body ->
-                // Gemini ids arrive prefixed ("models/gemini-2.0-flash") but the generateContent
-                // URL needs them bare, so the prefix is stripped here rather than at call time.
-                val generative = generativeModelIds(body)
+                // Gemini ids arrive prefixed ("models/gemini-3.1-flash-lite") but the endpoint
+                // needs them bare, so the prefix is stripped here rather than at call time.
+                val streamable = streamableModelIds(body)
                 parseModelArray(
                     json = json,
                     body = body,
@@ -169,24 +179,25 @@ class GeminiProvider @Inject constructor(
                     idKey = "name",
                     nameKey = "displayName",
                     transformId = { it.removePrefix("models/") },
-                    include = { id -> generative.isEmpty() || id in generative },
+                    include = { id -> streamable.isEmpty() || id in streamable },
                 )
             }
         }
 
     /**
-     * Ids of models that advertise `generateContent`.
+     * Ids of models that advertise `streamGenerateContent`.
      *
-     * Gemini's catalogue also contains embedding and other non-chat models, which 404 if selected
-     * for a completion. Computed once per response rather than re-parsing the whole body per model.
+     * Filtering on the streaming method specifically, not just `generateContent`: this app only
+     * ever streams, so a model that supports one-shot generation but not streaming would appear
+     * selectable and then fail on every real answer.
      */
-    private fun generativeModelIds(body: String): Set<String> = try {
+    private fun streamableModelIds(body: String): Set<String> = try {
         json.parseToJsonElement(body).jsonObject["models"]?.jsonArray
             ?.mapNotNull { element ->
                 val obj = element.jsonObject
                 val methods = obj["supportedGenerationMethods"]?.jsonArray ?: return@mapNotNull null
-                val supportsChat = methods.any { it.jsonPrimitive.content == "generateContent" }
-                if (!supportsChat) return@mapNotNull null
+                val streams = methods.any { it.jsonPrimitive.content == "streamGenerateContent" }
+                if (!streams) return@mapNotNull null
                 obj["name"]?.jsonPrimitive?.content?.removePrefix("models/")
             }
             ?.toSet()
@@ -254,5 +265,6 @@ class GeminiProvider @Inject constructor(
 
     private companion object {
         const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+        const val API_KEY_HEADER = "x-goog-api-key"
     }
 }
