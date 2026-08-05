@@ -91,7 +91,7 @@ class OpenAiProvider @Inject constructor(
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
                     if (!res.isSuccessful) {
-                        trySend(StreamEvent.Error(res.toAppError()))
+                        trySend(StreamEvent.Error(res.toProviderError()))
                         close()
                         return
                     }
@@ -150,7 +150,7 @@ class OpenAiProvider @Inject constructor(
                     if (response.isSuccessful) {
                         AppResult.Success(Unit)
                     } else {
-                        AppResult.Failure(response.toAppError())
+                        AppResult.Failure(response.toProviderError())
                     }
                 }
             } catch (e: IOException) {
@@ -166,15 +166,13 @@ class OpenAiProvider @Inject constructor(
                 .get()
                 .build()
 
-            ProviderHttp.fetchModels(httpClient, request) { body ->
-                ProviderHttp.parseModelArray(
+            fetchModels(httpClient, request) { body ->
+                parseModelArray(
                     json = json,
                     body = body,
                     arrayKey = "data",
                     idKey = "id",
-                    // OpenAI's catalogue includes embeddings, speech and image models, none of
-                    // which can serve a chat completion.
-                    include = ProviderHttp::isLikelyChatModel,
+                    include = ::isLikelyChatModel,
                 ).sortedBy { it.id }
             }
         }
@@ -194,8 +192,6 @@ class OpenAiProvider @Inject constructor(
     } catch (e: SerializationException) {
         null
     }
-
-    private fun Response.toAppError(): AppError = with(ProviderHttp) { toAppError() }
 
     private fun ChatMessage.toOpenAiMessage() = OpenAiMessage(
         role = when (role) {

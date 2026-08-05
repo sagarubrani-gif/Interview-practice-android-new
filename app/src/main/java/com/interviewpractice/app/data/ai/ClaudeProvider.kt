@@ -2,6 +2,7 @@ package com.interviewpractice.app.data.ai
 
 import com.interviewpractice.app.core.common.AppError
 import com.interviewpractice.app.core.common.AppResult
+import com.interviewpractice.app.domain.ai.AiModel
 import com.interviewpractice.app.domain.ai.AiProvider
 import com.interviewpractice.app.domain.ai.AiProviderId
 import com.interviewpractice.app.domain.ai.ChatMessage
@@ -71,9 +72,9 @@ class ClaudeProvider @Inject constructor(
         )
 
         val request = Request.Builder()
-            .url(ENDPOINT)
+            .url(MESSAGES_ENDPOINT)
             .addHeader("x-api-key", config.apiKey)
-            .addHeader("anthropic-version", "2023-06-01")
+            .addHeader("anthropic-version", ANTHROPIC_VERSION)
             .addHeader("Content-Type", "application/json")
             .post(requestBody.toRequestBody("application/json".toMediaType()))
             .build()
@@ -89,7 +90,7 @@ class ClaudeProvider @Inject constructor(
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
                     if (!res.isSuccessful) {
-                        trySend(StreamEvent.Error(res.toAppError()))
+                        trySend(StreamEvent.Error(res.toProviderError()))
                         close()
                         return
                     }
@@ -136,9 +137,9 @@ class ClaudeProvider @Inject constructor(
                     ),
                 )
                 val request = Request.Builder()
-                    .url(ENDPOINT)
+                    .url(MESSAGES_ENDPOINT)
                     .addHeader("x-api-key", config.apiKey)
-                    .addHeader("anthropic-version", "2023-06-01")
+                    .addHeader("anthropic-version", ANTHROPIC_VERSION)
                     .addHeader("Content-Type", "application/json")
                     .post(requestBody.toRequestBody("application/json".toMediaType()))
                     .build()
@@ -147,11 +148,33 @@ class ClaudeProvider @Inject constructor(
                     if (response.isSuccessful) {
                         AppResult.Success(Unit)
                     } else {
-                        AppResult.Failure(response.toAppError())
+                        AppResult.Failure(response.toProviderError())
                     }
                 }
             } catch (e: IOException) {
                 AppResult.Failure(AppError.Network(e))
+            }
+        }
+
+    override suspend fun listModels(apiKey: String): AppResult<List<AiModel>> =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(MODELS_ENDPOINT)
+                .addHeader("x-api-key", apiKey)
+                .addHeader("anthropic-version", ANTHROPIC_VERSION)
+                .get()
+                .build()
+
+            fetchModels(httpClient, request) { body ->
+                // Anthropic returns newest first and every entry is a chat model, so the order is
+                // kept as-is and nothing is filtered out.
+                parseModelArray(
+                    json = json,
+                    body = body,
+                    arrayKey = "data",
+                    idKey = "id",
+                    nameKey = "display_name",
+                )
             }
         }
 
@@ -175,15 +198,6 @@ class ClaudeProvider @Inject constructor(
         }
     }
 
-    private fun Response.toAppError(): AppError {
-        val bodyText = body?.string()
-        return when (code) {
-            401, 403 -> AppError.Unauthorized
-            429 -> AppError.RateLimited(retryAfterSeconds = header("Retry-After")?.toLongOrNull())
-            else -> AppError.Http(code, bodyText)
-        }
-    }
-
     // Claude has no "system" role in the messages array; system prompts are pulled out to a
     // dedicated top-level field and concatenated if more than one is supplied.
     private fun List<ChatMessage>.systemPrompt(): String? = filter { it.role == ChatMessage.Role.SYSTEM }
@@ -195,6 +209,8 @@ class ClaudeProvider @Inject constructor(
             .map { ClaudeMessage(role = if (it.role == ChatMessage.Role.ASSISTANT) "assistant" else "user", content = it.content) }
 
     private companion object {
-        const val ENDPOINT = "https://api.anthropic.com/v1/messages"
+        const val MESSAGES_ENDPOINT = "https://api.anthropic.com/v1/messages"
+        const val MODELS_ENDPOINT = "https://api.anthropic.com/v1/models"
+        const val ANTHROPIC_VERSION = "2023-06-01"
     }
 }
