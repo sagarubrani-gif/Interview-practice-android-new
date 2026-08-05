@@ -17,12 +17,17 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -32,20 +37,11 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
-@Serializable
-private data class GeminiPart(val text: String)
-
-@Serializable
-private data class GeminiContent(val role: String, val parts: List<GeminiPart>)
-
-@Serializable
-private data class GeminiRequest(val contents: List<GeminiContent>)
-
 /**
  * Google Gemini, consumed as an SSE stream.
  *
  * Two shape differences from the other providers worth flagging: the API key is a URL query
- * parameter rather than a header, and Gemini has no distinct system role — a system prompt is
+ * parameter rather than a header, and Gemini has no distinct system role - a system prompt is
  * folded into the first user turn, since `generateContent` only recognises `user` and `model`.
  * Each SSE payload here is a full partial response object; the emitted text for that chunk is
  * read fresh from `candidates[0].content.parts[0].text` each time. Unlike OpenAI/Claude, this is
@@ -63,11 +59,6 @@ class GeminiProvider @Inject constructor(
         config: ProviderConfig,
         messages: List<ChatMessage>,
     ): Flow<StreamEvent> = callbackFlow {
-        val requestBody = json.encodeToString(
-            GeminiRequest.serializer(),
-            GeminiRequest(contents = messages.toGeminiContents()),
-        )
-
         val url = "$BASE_URL/${config.model}:streamGenerateContent".toHttpUrl()
             .newBuilder()
             .addQueryParameter("alt", "sse")
@@ -77,7 +68,10 @@ class GeminiProvider @Inject constructor(
         val request = Request.Builder()
             .url(url)
             .addHeader("Content-Type", "application/json")
-            .post(requestBody.toRequestBody("application/json".toMediaType()))
+            .post(
+                buildPayload(messages).toString()
+                    .toRequestBody("application/json".toMediaType()),
+            )
             .build()
 
         val call = httpClient.newCall(request)
@@ -91,7 +85,7 @@ class GeminiProvider @Inject constructor(
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
                     if (!res.isSuccessful) {
-                        trySend(StreamEvent.Error(res.toProviderError()))
+                        trySend(StreamEvent.Error(res.toProviderError(json)))
                         close()
                         return
                     }
@@ -128,31 +122,25 @@ class GeminiProvider @Inject constructor(
     override suspend fun testConnection(config: ProviderConfig): AppResult<Unit> =
         withContext(Dispatchers.IO) {
             try {
-                val requestBody = json.encodeToString(
-                    GeminiRequest.serializer(),
-                    GeminiRequest(
-                        contents = listOf(
-                            GeminiContent(role = "user", parts = listOf(GeminiPart("ping"))),
-                        ),
-                    ),
-                )
                 // Non-streaming endpoint for the test: no streamGenerateContent, no alt=sse.
                 val url = "$BASE_URL/${config.model}:generateContent".toHttpUrl()
                     .newBuilder()
                     .addQueryParameter("key", config.apiKey)
                     .build()
 
+                val payload = buildPayload(listOf(ChatMessage(ChatMessage.Role.USER, "ping")))
+
                 val request = Request.Builder()
                     .url(url)
                     .addHeader("Content-Type", "application/json")
-                    .post(requestBody.toRequestBody("application/json".toMediaType()))
+                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
                     .build()
 
                 httpClient.newCall(request).execute().use { response ->
                     if (response.isSuccessful) {
                         AppResult.Success(Unit)
                     } else {
-                        AppResult.Failure(response.toProviderError())
+                        AppResult.Failure(response.toProviderError(json))
                     }
                 }
             } catch (e: IOException) {
@@ -170,9 +158,10 @@ class GeminiProvider @Inject constructor(
 
             val request = Request.Builder().url(url).get().build()
 
-            fetchModels(httpClient, request) { body ->
+            fetchModels(httpClient, request, json) { body ->
                 // Gemini ids arrive prefixed ("models/gemini-2.0-flash") but the generateContent
                 // URL needs them bare, so the prefix is stripped here rather than at call time.
+                val generative = generativeModelIds(body)
                 parseModelArray(
                     json = json,
                     body = body,
@@ -180,31 +169,74 @@ class GeminiProvider @Inject constructor(
                     idKey = "name",
                     nameKey = "displayName",
                     transformId = { it.removePrefix("models/") },
-                ).filter { model ->
-                    supportsGeneration(body, model.id)
-                }
+                    include = { id -> generative.isEmpty() || id in generative },
+                )
             }
         }
 
     /**
-     * Keeps only models that advertise `generateContent`. Gemini's catalogue also contains
-     * embedding and other non-chat models, which would fail if selected.
+     * Ids of models that advertise `generateContent`.
+     *
+     * Gemini's catalogue also contains embedding and other non-chat models, which 404 if selected
+     * for a completion. Computed once per response rather than re-parsing the whole body per model.
      */
-    private fun supportsGeneration(body: String, modelId: String): Boolean = try {
-        val models = json.parseToJsonElement(body).jsonObject["models"]?.jsonArray
-        val entry = models?.firstOrNull { element ->
-            element.jsonObject["name"]?.jsonPrimitive?.content?.removePrefix("models/") == modelId
-        }
-        val methods = entry?.jsonObject?.get("supportedGenerationMethods")?.jsonArray
-        // Absent field: keep the model rather than hiding something that might work.
-        methods == null || methods.any { it.jsonPrimitive.content == "generateContent" }
+    private fun generativeModelIds(body: String): Set<String> = try {
+        json.parseToJsonElement(body).jsonObject["models"]?.jsonArray
+            ?.mapNotNull { element ->
+                val obj = element.jsonObject
+                val methods = obj["supportedGenerationMethods"]?.jsonArray ?: return@mapNotNull null
+                val supportsChat = methods.any { it.jsonPrimitive.content == "generateContent" }
+                if (!supportsChat) return@mapNotNull null
+                obj["name"]?.jsonPrimitive?.content?.removePrefix("models/")
+            }
+            ?.toSet()
+            .orEmpty()
     } catch (e: SerializationException) {
-        true
+        emptySet()
+    }
+
+    private fun buildPayload(messages: List<ChatMessage>): JsonObject {
+        val systemPrompt = messages
+            .filter { it.role == ChatMessage.Role.SYSTEM }
+            .joinToString("\n\n") { it.content }
+        val conversation = messages.filter { it.role != ChatMessage.Role.SYSTEM }
+
+        return buildJsonObject {
+            putJsonArray("contents") {
+                conversation.forEachIndexed { index, message ->
+                    val text = if (index == 0 && systemPrompt.isNotBlank()) {
+                        "$systemPrompt\n\n${message.content}"
+                    } else {
+                        message.content
+                    }
+                    add(
+                        buildJsonObject {
+                            put(
+                                "role",
+                                if (message.role == ChatMessage.Role.ASSISTANT) "model" else "user",
+                            )
+                            putJsonArray("parts") {
+                                add(buildJsonObject { put("text", text) })
+                                message.images.forEach { image ->
+                                    add(
+                                        buildJsonObject {
+                                            putJsonObject("inline_data") {
+                                                put("mime_type", image.mimeType)
+                                                put("data", image.base64Data)
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
     }
 
     private fun parseDelta(payload: String): String? = try {
-        val root = json.parseToJsonElement(payload).jsonObject
-        root["candidates"]?.jsonArray
+        json.parseToJsonElement(payload).jsonObject["candidates"]?.jsonArray
             ?.firstOrNull()
             ?.jsonObject
             ?.get("content")
@@ -218,24 +250,6 @@ class GeminiProvider @Inject constructor(
             ?.content
     } catch (e: SerializationException) {
         null
-    }
-
-    private fun List<ChatMessage>.toGeminiContents(): List<GeminiContent> {
-        val systemPrompt = filter { it.role == ChatMessage.Role.SYSTEM }
-            .joinToString("\n\n") { it.content }
-        val conversation = filter { it.role != ChatMessage.Role.SYSTEM }
-
-        return conversation.mapIndexed { index, message ->
-            val text = if (index == 0 && systemPrompt.isNotBlank()) {
-                "$systemPrompt\n\n${message.content}"
-            } else {
-                message.content
-            }
-            GeminiContent(
-                role = if (message.role == ChatMessage.Role.ASSISTANT) "model" else "user",
-                parts = listOf(GeminiPart(text)),
-            )
-        }
     }
 
     private companion object {

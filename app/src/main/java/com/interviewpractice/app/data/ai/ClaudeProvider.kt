@@ -17,12 +17,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -30,18 +34,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-
-@Serializable
-private data class ClaudeMessage(val role: String, val content: String)
-
-@Serializable
-private data class ClaudeRequest(
-    val model: String,
-    val system: String? = null,
-    val messages: List<ClaudeMessage>,
-    @SerialName("max_tokens") val maxTokens: Int = 4096,
-    val stream: Boolean = true,
-)
 
 /**
  * Anthropic Claude, consumed as an SSE stream.
@@ -63,22 +55,7 @@ class ClaudeProvider @Inject constructor(
         config: ProviderConfig,
         messages: List<ChatMessage>,
     ): Flow<StreamEvent> = callbackFlow {
-        val systemPrompt = messages.systemPrompt()
-        val conversation = messages.conversationTurns()
-
-        val requestBody = json.encodeToString(
-            ClaudeRequest.serializer(),
-            ClaudeRequest(model = config.model, system = systemPrompt, messages = conversation),
-        )
-
-        val request = Request.Builder()
-            .url(MESSAGES_ENDPOINT)
-            .addHeader("x-api-key", config.apiKey)
-            .addHeader("anthropic-version", ANTHROPIC_VERSION)
-            .addHeader("Content-Type", "application/json")
-            .post(requestBody.toRequestBody("application/json".toMediaType()))
-            .build()
-
+        val request = buildRequest(config, messages, stream = true, maxTokens = 4096)
         val call = httpClient.newCall(request)
 
         call.enqueue(object : Callback {
@@ -90,7 +67,7 @@ class ClaudeProvider @Inject constructor(
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
                     if (!res.isSuccessful) {
-                        trySend(StreamEvent.Error(res.toProviderError()))
+                        trySend(StreamEvent.Error(res.toProviderError(json)))
                         close()
                         return
                     }
@@ -127,28 +104,17 @@ class ClaudeProvider @Inject constructor(
     override suspend fun testConnection(config: ProviderConfig): AppResult<Unit> =
         withContext(Dispatchers.IO) {
             try {
-                val requestBody = json.encodeToString(
-                    ClaudeRequest.serializer(),
-                    ClaudeRequest(
-                        model = config.model,
-                        messages = listOf(ClaudeMessage(role = "user", content = "ping")),
-                        maxTokens = 1,
-                        stream = false,
-                    ),
+                val request = buildRequest(
+                    config = config,
+                    messages = listOf(ChatMessage(ChatMessage.Role.USER, "ping")),
+                    stream = false,
+                    maxTokens = 1,
                 )
-                val request = Request.Builder()
-                    .url(MESSAGES_ENDPOINT)
-                    .addHeader("x-api-key", config.apiKey)
-                    .addHeader("anthropic-version", ANTHROPIC_VERSION)
-                    .addHeader("Content-Type", "application/json")
-                    .post(requestBody.toRequestBody("application/json".toMediaType()))
-                    .build()
-
                 httpClient.newCall(request).execute().use { response ->
                     if (response.isSuccessful) {
                         AppResult.Success(Unit)
                     } else {
-                        AppResult.Failure(response.toProviderError())
+                        AppResult.Failure(response.toProviderError(json))
                     }
                 }
             } catch (e: IOException) {
@@ -165,7 +131,7 @@ class ClaudeProvider @Inject constructor(
                 .get()
                 .build()
 
-            fetchModels(httpClient, request) { body ->
+            fetchModels(httpClient, request, json) { body ->
                 // Anthropic returns newest first and every entry is a chat model, so the order is
                 // kept as-is and nothing is filtered out.
                 parseModelArray(
@@ -178,10 +144,75 @@ class ClaudeProvider @Inject constructor(
             }
         }
 
+    private fun buildRequest(
+        config: ProviderConfig,
+        messages: List<ChatMessage>,
+        stream: Boolean,
+        maxTokens: Int,
+    ): Request {
+        // Claude has no "system" role in the messages array; system prompts are pulled out to a
+        // dedicated top-level field and concatenated if more than one is supplied.
+        val systemPrompt = messages
+            .filter { it.role == ChatMessage.Role.SYSTEM }
+            .joinToString("\n\n") { it.content }
+            .ifBlank { null }
+
+        val payload = buildJsonObject {
+            put("model", config.model)
+            put("stream", stream)
+            put("max_tokens", maxTokens)
+            systemPrompt?.let { put("system", it) }
+            putJsonArray("messages") {
+                messages
+                    .filter { it.role != ChatMessage.Role.SYSTEM }
+                    .forEach { message -> add(message.toClaudeJson()) }
+            }
+        }
+
+        return Request.Builder()
+            .url(MESSAGES_ENDPOINT)
+            .addHeader("x-api-key", config.apiKey)
+            .addHeader("anthropic-version", ANTHROPIC_VERSION)
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+    }
+
+    private fun ChatMessage.toClaudeJson(): JsonObject = buildJsonObject {
+        put("role", if (role == ChatMessage.Role.ASSISTANT) "assistant" else "user")
+
+        if (images.isEmpty()) {
+            put("content", content)
+        } else {
+            putJsonArray("content") {
+                // Images before text: Anthropic's guidance is that a question following its
+                // image gets a better answer than one preceding it.
+                images.forEach { image ->
+                    add(
+                        buildJsonObject {
+                            put("type", "image")
+                            putJsonObject("source") {
+                                put("type", "base64")
+                                put("media_type", image.mimeType)
+                                put("data", image.base64Data)
+                            }
+                        },
+                    )
+                }
+                add(
+                    buildJsonObject {
+                        put("type", "text")
+                        put("text", content)
+                    },
+                )
+            }
+        }
+    }
+
     /**
      * Claude's stream carries a `type` discriminator per event; only `content_block_delta` events
-     * with a `text_delta` carry answer text. Every other event type (`message_start`,
-     * `content_block_start`, `message_stop`, ...) is silently skipped.
+     * carry answer text. Every other event type (`message_start`, `content_block_start`,
+     * `message_stop`, ...) is silently skipped.
      *
      * Block body rather than expression body: the early `return null` guard below is only legal
      * inside a block-bodied function in Kotlin.
@@ -197,16 +228,6 @@ class ClaudeProvider @Inject constructor(
             null
         }
     }
-
-    // Claude has no "system" role in the messages array; system prompts are pulled out to a
-    // dedicated top-level field and concatenated if more than one is supplied.
-    private fun List<ChatMessage>.systemPrompt(): String? = filter { it.role == ChatMessage.Role.SYSTEM }
-        .joinToString("\n\n") { it.content }
-        .ifBlank { null }
-
-    private fun List<ChatMessage>.conversationTurns(): List<ClaudeMessage> =
-        filter { it.role != ChatMessage.Role.SYSTEM }
-            .map { ClaudeMessage(role = if (it.role == ChatMessage.Role.ASSISTANT) "assistant" else "user", content = it.content) }
 
     private companion object {
         const val MESSAGES_ENDPOINT = "https://api.anthropic.com/v1/messages"
