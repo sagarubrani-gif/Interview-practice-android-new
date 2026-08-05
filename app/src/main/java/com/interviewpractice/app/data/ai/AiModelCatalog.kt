@@ -6,13 +6,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Which models are selectable per provider, shown in the AI settings model selector. Curated to
- * current fast/general chat-completion models rather than every model each vendor publishes:
- * older, vision-only, or embedding models are not relevant to generating interview answers.
+ * Fallback model list, used only when a provider's own model list cannot be fetched (no key yet,
+ * or the network is down).
  *
- * The list here is what makes "only show models for a provider I've added a key for" possible on
- * the settings screen — the screen filters [availableModels] to providers with a configured key,
- * it never shows all nine at once.
+ * These are a starting point, not the source of truth. Providers retire model ids on their own
+ * schedule, and a hardcoded list that has gone stale fails as an HTTP 404 that reads like an auth
+ * error — which is exactly the bug this indirection exists to avoid. The live list from
+ * [com.interviewpractice.app.domain.ai.AiProvider.listModels] always takes precedence.
  */
 @Singleton
 class AiModelCatalog @Inject constructor() {
@@ -21,15 +21,14 @@ class AiModelCatalog @Inject constructor() {
         AiProviderId.OPENAI -> listOf(
             AiModel("gpt-4o-mini", "GPT-4o mini"),
             AiModel("gpt-4o", "GPT-4o"),
-            AiModel("gpt-4.1-mini", "GPT-4.1 mini"),
         )
         AiProviderId.CLAUDE -> listOf(
-            AiModel("claude-3-5-haiku-20241022", "Claude 3.5 Haiku"),
-            AiModel("claude-3-5-sonnet-20241022", "Claude 3.5 Sonnet"),
+            AiModel("claude-haiku-4-5", "Claude Haiku 4.5"),
+            AiModel("claude-sonnet-5", "Claude Sonnet 5"),
+            AiModel("claude-opus-5", "Claude Opus 5"),
         )
         AiProviderId.GEMINI -> listOf(
             AiModel("gemini-2.0-flash", "Gemini 2.0 Flash"),
-            AiModel("gemini-1.5-pro", "Gemini 1.5 Pro"),
         )
     }
 
