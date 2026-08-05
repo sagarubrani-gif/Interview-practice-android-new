@@ -7,6 +7,7 @@ import com.interviewpractice.app.core.common.AppResult
 import com.interviewpractice.app.data.ai.AiModelCatalog
 import com.interviewpractice.app.data.ai.ApiKeyStore
 import com.interviewpractice.app.data.ai.ModelSelectionStore
+import com.interviewpractice.app.domain.ai.AiModel
 import com.interviewpractice.app.domain.ai.AiProvider
 import com.interviewpractice.app.domain.ai.AiProviderId
 import com.interviewpractice.app.domain.ai.ProviderConfig
@@ -19,9 +20,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Result of the last connection test for a provider. Shown as a status indicator next to the
- * model selector, per the request that added a key without a working model should be visibly
- * distinguishable from a key that has been verified.
+ * Result of the last connection test for a provider. Shown next to the model selector so a key
+ * that has been added but does not actually work is visibly different from one that has been
+ * verified.
  */
 sealed interface ConnectionStatus {
     data object Untested : ConnectionStatus
@@ -33,6 +34,8 @@ sealed interface ConnectionStatus {
 data class AiSettingsUiState(
     val keyInputs: Map<AiProviderId, String> = AiProviderId.entries.associateWith { "" },
     val configured: Set<AiProviderId> = emptySet(),
+    val availableModels: Map<AiProviderId, List<AiModel>> = emptyMap(),
+    val loadingModels: Set<AiProviderId> = emptySet(),
     val selectedModel: Map<AiProviderId, String> = emptyMap(),
     val connectionStatus: Map<AiProviderId, ConnectionStatus> = emptyMap(),
     val savedMessage: String? = null,
@@ -48,19 +51,26 @@ data class AiSettingsUiState(
 class AiSettingsViewModel @Inject constructor(
     private val apiKeyStore: ApiKeyStore,
     private val modelSelectionStore: ModelSelectionStore,
-    val catalog: AiModelCatalog,
+    private val catalog: AiModelCatalog,
     private val providers: Map<AiProviderId, @JvmSuppressWildcards AiProvider>,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
         AiSettingsUiState(
             configured = apiKeyStore.configuredProviders(),
+            availableModels = AiProviderId.entries.associateWith { catalog.availableModels(it) },
             selectedModel = AiProviderId.entries.associateWith { provider ->
                 modelSelectionStore.getSelectedModel(provider) ?: catalog.defaultModel(provider).id
             },
         ),
     )
     val uiState: StateFlow<AiSettingsUiState> = _uiState.asStateFlow()
+
+    init {
+        // Refresh from the providers themselves for any key already stored, so the selector shows
+        // what the account can actually use rather than a list baked in at build time.
+        apiKeyStore.configuredProviders().forEach { refreshModels(it) }
+    }
 
     fun onKeyInputChange(provider: AiProviderId, value: String) {
         _uiState.update {
@@ -82,6 +92,8 @@ class AiSettingsViewModel @Inject constructor(
                 savedMessage = "${provider.displayName} key saved.",
             )
         }
+
+        refreshModels(provider)
     }
 
     fun clearKey(provider: AiProviderId) {
@@ -90,8 +102,52 @@ class AiSettingsViewModel @Inject constructor(
             it.copy(
                 configured = apiKeyStore.configuredProviders(),
                 connectionStatus = it.connectionStatus - provider,
+                availableModels = it.availableModels + (provider to catalog.availableModels(provider)),
                 savedMessage = "${provider.displayName} key removed.",
             )
+        }
+    }
+
+    /**
+     * Asks the provider which models this key can use.
+     *
+     * On failure the built-in fallback list is kept rather than clearing the selector, so a
+     * temporary network problem does not leave the user with nothing to pick.
+     */
+    fun refreshModels(provider: AiProviderId) {
+        val apiKey = apiKeyStore.getKey(provider) ?: return
+        val impl = providers[provider] ?: return
+
+        _uiState.update { it.copy(loadingModels = it.loadingModels + provider) }
+
+        viewModelScope.launch {
+            val result = impl.listModels(apiKey)
+            _uiState.update { state ->
+                val models = (result as? AppResult.Success)?.data?.takeIf { it.isNotEmpty() }
+                    ?: state.availableModels[provider]
+                    ?: catalog.availableModels(provider)
+
+                // If the stored selection is no longer offered, fall back to the first model the
+                // provider actually reports. This is what stops a retired model id sitting in
+                // storage and failing every request with a 404.
+                val currentSelection = state.selectedModel[provider]
+                val validSelection = models.firstOrNull { it.id == currentSelection }?.id
+                    ?: models.firstOrNull()?.id
+
+                if (validSelection != null && validSelection != currentSelection) {
+                    modelSelectionStore.setSelectedModel(provider, validSelection)
+                }
+
+                state.copy(
+                    availableModels = state.availableModels + (provider to models),
+                    loadingModels = state.loadingModels - provider,
+                    selectedModel = if (validSelection != null) {
+                        state.selectedModel + (provider to validSelection)
+                    } else {
+                        state.selectedModel
+                    },
+                )
+            }
         }
     }
 
@@ -108,7 +164,8 @@ class AiSettingsViewModel @Inject constructor(
 
     fun testConnection(provider: AiProviderId) {
         val apiKey = apiKeyStore.getKey(provider) ?: return
-        val model = _uiState.value.selectedModel[provider] ?: catalog.defaultModel(provider).id
+        val model = _uiState.value.selectedModel[provider]
+            ?: catalog.defaultModel(provider).id
         val impl = providers[provider] ?: return
 
         _uiState.update {
@@ -120,7 +177,7 @@ class AiSettingsViewModel @Inject constructor(
             _uiState.update {
                 val status = when (result) {
                     is AppResult.Success -> ConnectionStatus.Ok
-                    is AppResult.Failure -> ConnectionStatus.Failed(result.error.toTestMessage())
+                    is AppResult.Failure -> ConnectionStatus.Failed(result.error.toTestMessage(model))
                     AppResult.Loading -> ConnectionStatus.Testing
                 }
                 it.copy(connectionStatus = it.connectionStatus + (provider to status))
@@ -132,10 +189,19 @@ class AiSettingsViewModel @Inject constructor(
         _uiState.update { it.copy(savedMessage = null) }
     }
 
-    private fun AppError.toTestMessage(): String = when (this) {
+    /**
+     * Messages name the actual cause rather than defaulting to "check your key".
+     *
+     * A 404 here means the model id was rejected, not that the key is wrong — conflating the two
+     * sends people to regenerate a perfectly good key.
+     */
+    private fun AppError.toTestMessage(model: String): String = when (this) {
         AppError.Unauthorized -> "Key was rejected"
         is AppError.RateLimited -> "Rate limited, try again shortly"
-        is AppError.Http -> "Model or request rejected (${code})"
+        is AppError.Http -> when (code) {
+            404 -> "Model \"$model\" not available for this key — pick another above"
+            else -> "Request failed (HTTP $code)"
+        }
         is AppError.Network -> "No connection"
         else -> "Connection failed"
     }
