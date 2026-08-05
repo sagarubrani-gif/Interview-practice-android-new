@@ -19,10 +19,25 @@ enum class AiProviderId(val displayName: String) {
 /** One selectable model for a provider, shown in the model selector in AI settings. */
 data class AiModel(val id: String, val displayName: String)
 
+/**
+ * An image sent alongside a question — typically a screenshot of a coding problem or a job
+ * description pasted from the clipboard.
+ *
+ * Held as base64 rather than a URI because every provider's vision API takes inline base64, and
+ * because a clipboard URI's read permission is scoped to the moment it was granted: resolving it
+ * immediately and keeping the bytes avoids a SecurityException later when the request is actually
+ * sent.
+ */
+data class ImageAttachment(
+    val base64Data: String,
+    val mimeType: String,
+)
+
 /** A single turn in a conversation sent to a provider. */
 data class ChatMessage(
     val role: Role,
     val content: String,
+    val images: List<ImageAttachment> = emptyList(),
 ) {
     enum class Role { SYSTEM, USER, ASSISTANT }
 }

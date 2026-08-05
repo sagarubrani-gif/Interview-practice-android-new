@@ -19,14 +19,24 @@ sealed interface AppError {
     /** No connectivity, DNS failure, timeout. */
     data class Network(val cause: Throwable? = null) : AppError
 
-    /** Provider returned a non-2xx status. */
-    data class Http(val code: Int, val body: String? = null) : AppError
+    /**
+     * Provider returned a non-2xx status.
+     *
+     * [detail] carries the provider's own error message where one could be parsed out of the
+     * response body. Surfacing it matters: "404" alone is indistinguishable between a retired
+     * model, a wrong endpoint and a key without access, whereas the provider almost always says
+     * which it was.
+     */
+    data class Http(val code: Int, val body: String? = null, val detail: String? = null) : AppError
 
     /** Provider rejected the credentials. */
     data object Unauthorized : AppError
 
     /** Provider is rate limited; [retryAfterSeconds] when the response supplied one. */
-    data class RateLimited(val retryAfterSeconds: Long? = null) : AppError
+    data class RateLimited(
+        val retryAfterSeconds: Long? = null,
+        val detail: String? = null,
+    ) : AppError
 
     /** Response body could not be parsed into the expected shape. */
     data class Serialization(val cause: Throwable? = null) : AppError
