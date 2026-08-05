@@ -24,6 +24,7 @@ class InterviewPromptBuilder @Inject constructor() {
         setup: InterviewSetup,
         question: String,
         recentTranscript: List<String> = emptyList(),
+        images: List<ImageAttachment> = emptyList(),
     ): List<ChatMessage> {
         val messages = mutableListOf(
             ChatMessage(ChatMessage.Role.SYSTEM, buildSystemPrompt(profile, setup)),
@@ -39,7 +40,21 @@ class InterviewPromptBuilder @Inject constructor() {
             )
         }
 
-        messages += ChatMessage(ChatMessage.Role.USER, question.trim())
+        // A pasted screenshot with no typed question is still a question: it is almost always a
+        // coding problem or job description the user wants addressed.
+        val questionText = question.trim().ifBlank {
+            if (images.isNotEmpty()) {
+                "Answer the interview question shown in this image."
+            } else {
+                question.trim()
+            }
+        }
+
+        messages += ChatMessage(
+            role = ChatMessage.Role.USER,
+            content = questionText,
+            images = images,
+        )
         return messages
     }
 
@@ -101,10 +116,10 @@ class InterviewPromptBuilder @Inject constructor() {
             // deliberate word choice and answering the wrong question confidently.
             appendLine()
             appendLine(
-                "The question is transcribed from live speech, so it may be lowercase, " +
+                "A spoken question is transcribed on-device, so it may be lowercase, " +
                     "unpunctuated, or contain recognition errors. Infer what was most likely " +
                     "meant. If it is too garbled to answer, say briefly what you think was " +
-                    "asked and answer that.",
+                    "asked and answer that. If an image is attached, read the question from it.",
             )
         }
 
