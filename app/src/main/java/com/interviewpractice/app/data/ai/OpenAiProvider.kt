@@ -17,13 +17,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -32,17 +37,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
-@Serializable
-private data class OpenAiMessage(val role: String, val content: String)
-
-@Serializable
-private data class OpenAiRequest(
-    val model: String,
-    val messages: List<OpenAiMessage>,
-    val stream: Boolean = true,
-    @SerialName("max_tokens") val maxTokens: Int? = null,
-)
-
 /**
  * OpenAI chat completions, consumed as an SSE stream.
  *
@@ -50,6 +44,10 @@ private data class OpenAiRequest(
  * open the call, hand the response body to [SseReader], translate each provider-specific chunk
  * into [StreamEvent], map failures onto [AppError]. Claude and Gemini differ only in request
  * shape and chunk parsing.
+ *
+ * Request bodies are built as JSON rather than from fixed data classes because a message's
+ * `content` is either a plain string or an array of typed parts depending on whether images are
+ * attached, and the three providers disagree on the shape of those parts.
  */
 @Singleton
 class OpenAiProvider @Inject constructor(
@@ -63,21 +61,7 @@ class OpenAiProvider @Inject constructor(
         config: ProviderConfig,
         messages: List<ChatMessage>,
     ): Flow<StreamEvent> = callbackFlow {
-        val requestBody = json.encodeToString(
-            OpenAiRequest.serializer(),
-            OpenAiRequest(
-                model = config.model,
-                messages = messages.map { it.toOpenAiMessage() },
-            ),
-        )
-
-        val request = Request.Builder()
-            .url(CHAT_ENDPOINT)
-            .addHeader("Authorization", "Bearer ${config.apiKey}")
-            .addHeader("Content-Type", "application/json")
-            .post(requestBody.toRequestBody("application/json".toMediaType()))
-            .build()
-
+        val request = buildRequest(config, messages, stream = true, maxTokens = null)
         val call = httpClient.newCall(request)
 
         // enqueue rather than execute: this keeps the callback on OkHttp's dispatcher thread
@@ -91,7 +75,7 @@ class OpenAiProvider @Inject constructor(
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
                     if (!res.isSuccessful) {
-                        trySend(StreamEvent.Error(res.toProviderError()))
+                        trySend(StreamEvent.Error(res.toProviderError(json)))
                         close()
                         return
                     }
@@ -130,27 +114,17 @@ class OpenAiProvider @Inject constructor(
     override suspend fun testConnection(config: ProviderConfig): AppResult<Unit> =
         withContext(Dispatchers.IO) {
             try {
-                val requestBody = json.encodeToString(
-                    OpenAiRequest.serializer(),
-                    OpenAiRequest(
-                        model = config.model,
-                        messages = listOf(OpenAiMessage(role = "user", content = "ping")),
-                        stream = false,
-                        maxTokens = 1,
-                    ),
+                val request = buildRequest(
+                    config = config,
+                    messages = listOf(ChatMessage(ChatMessage.Role.USER, "ping")),
+                    stream = false,
+                    maxTokens = 1,
                 )
-                val request = Request.Builder()
-                    .url(CHAT_ENDPOINT)
-                    .addHeader("Authorization", "Bearer ${config.apiKey}")
-                    .addHeader("Content-Type", "application/json")
-                    .post(requestBody.toRequestBody("application/json".toMediaType()))
-                    .build()
-
                 httpClient.newCall(request).execute().use { response ->
                     if (response.isSuccessful) {
                         AppResult.Success(Unit)
                     } else {
-                        AppResult.Failure(response.toProviderError())
+                        AppResult.Failure(response.toProviderError(json))
                     }
                 }
             } catch (e: IOException) {
@@ -166,7 +140,7 @@ class OpenAiProvider @Inject constructor(
                 .get()
                 .build()
 
-            fetchModels(httpClient, request) { body ->
+            fetchModels(httpClient, request, json) { body ->
                 parseModelArray(
                     json = json,
                     body = body,
@@ -177,11 +151,72 @@ class OpenAiProvider @Inject constructor(
             }
         }
 
+    private fun buildRequest(
+        config: ProviderConfig,
+        messages: List<ChatMessage>,
+        stream: Boolean,
+        maxTokens: Int?,
+    ): Request {
+        val payload = buildJsonObject {
+            put("model", config.model)
+            put("stream", stream)
+            maxTokens?.let { put("max_tokens", it) }
+            putJsonArray("messages") {
+                messages.forEach { message -> add(message.toOpenAiJson()) }
+            }
+        }
+
+        return Request.Builder()
+            .url(CHAT_ENDPOINT)
+            .addHeader("Authorization", "Bearer ${config.apiKey}")
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+    }
+
+    /**
+     * OpenAI accepts `content` as a bare string or as an array of parts. The string form is used
+     * when there are no images, since it is what every existing text-only request already sends.
+     */
+    private fun ChatMessage.toOpenAiJson(): JsonObject = buildJsonObject {
+        put(
+            "role",
+            when (role) {
+                ChatMessage.Role.SYSTEM -> "system"
+                ChatMessage.Role.USER -> "user"
+                ChatMessage.Role.ASSISTANT -> "assistant"
+            },
+        )
+
+        if (images.isEmpty()) {
+            put("content", content)
+        } else {
+            putJsonArray("content") {
+                add(
+                    buildJsonObject {
+                        put("type", "text")
+                        put("text", content)
+                    },
+                )
+                images.forEach { image ->
+                    add(
+                        buildJsonObject {
+                            put("type", "image_url")
+                            putJsonObject("image_url") {
+                                // OpenAI takes inline images as a data URL rather than raw base64.
+                                put("url", "data:${image.mimeType};base64,${image.base64Data}")
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+
     /** Extracts the text delta from one `chat.completion.chunk` SSE payload. Malformed chunks are
      *  skipped rather than failing the whole stream. */
     private fun parseDelta(payload: String): String? = try {
-        val root = json.parseToJsonElement(payload).jsonObject
-        root["choices"]?.jsonArray
+        json.parseToJsonElement(payload).jsonObject["choices"]?.jsonArray
             ?.firstOrNull()
             ?.jsonObject
             ?.get("delta")
@@ -192,15 +227,6 @@ class OpenAiProvider @Inject constructor(
     } catch (e: SerializationException) {
         null
     }
-
-    private fun ChatMessage.toOpenAiMessage() = OpenAiMessage(
-        role = when (role) {
-            ChatMessage.Role.SYSTEM -> "system"
-            ChatMessage.Role.USER -> "user"
-            ChatMessage.Role.ASSISTANT -> "assistant"
-        },
-        content = content,
-    )
 
     private companion object {
         const val CHAT_ENDPOINT = "https://api.openai.com/v1/chat/completions"
