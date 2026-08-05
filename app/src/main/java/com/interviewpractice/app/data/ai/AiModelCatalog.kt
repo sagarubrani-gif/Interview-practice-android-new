@@ -6,31 +6,61 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Fallback model list, used only when a provider's own model list cannot be fetched (no key yet,
- * or the network is down).
+ * Known-good models per provider.
  *
- * These are a starting point, not the source of truth. Providers retire model ids on their own
- * schedule, and a hardcoded list that has gone stale fails as an HTTP 404 that reads like an auth
- * error — which is exactly the bug this indirection exists to avoid. The live list from
- * [com.interviewpractice.app.domain.ai.AiProvider.listModels] always takes precedence.
+ * Serves two purposes. It is the fallback list when a provider's own catalogue cannot be fetched,
+ * and it is the *recommended* set used to sort the fetched list — a live account can offer dozens
+ * of models, most of which are unsuitable (open-weights variants, preview snapshots, models
+ * without streaming support), and asking someone to test them one by one is not reasonable.
+ *
+ * These ids are carried over from the earlier working prototype of this app, where they were
+ * verified against real keys.
  */
 @Singleton
 class AiModelCatalog @Inject constructor() {
 
     fun availableModels(provider: AiProviderId): List<AiModel> = when (provider) {
         AiProviderId.OPENAI -> listOf(
-            AiModel("gpt-4o-mini", "GPT-4o mini"),
             AiModel("gpt-4o", "GPT-4o"),
+            AiModel("gpt-4o-mini", "GPT-4o mini"),
         )
         AiProviderId.CLAUDE -> listOf(
-            AiModel("claude-haiku-4-5", "Claude Haiku 4.5"),
             AiModel("claude-sonnet-5", "Claude Sonnet 5"),
-            AiModel("claude-opus-5", "Claude Opus 5"),
+            AiModel("claude-haiku-4-5", "Claude Haiku 4.5"),
         )
         AiProviderId.GEMINI -> listOf(
-            AiModel("gemini-2.0-flash", "Gemini 2.0 Flash"),
+            AiModel("gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite"),
         )
     }
 
     fun defaultModel(provider: AiProviderId): AiModel = availableModels(provider).first()
+
+    /** Model ids known to work for chat in this app, in preference order. */
+    fun recommendedIds(provider: AiProviderId): List<String> =
+        availableModels(provider).map { it.id }
+
+    /**
+     * Puts recommended models first so the selector opens on something that works.
+     *
+     * Also demotes model families that are served through the same API but are not general chat
+     * models — Gemma is open-weights and does not support the same request features, which is a
+     * confusing failure when picked from a list that otherwise looks uniform.
+     */
+    fun sortForDisplay(provider: AiProviderId, models: List<AiModel>): List<AiModel> {
+        val recommended = recommendedIds(provider)
+        return models.sortedWith(
+            compareBy(
+                { model -> recommended.indexOf(model.id).takeIf { it >= 0 } ?: Int.MAX_VALUE },
+                { model -> if (isLikelyUnsupported(model.id)) 1 else 0 },
+                { model -> model.id },
+            ),
+        )
+    }
+
+    /** Families served through the same endpoint that are not reliable chat completions here. */
+    fun isLikelyUnsupported(modelId: String): Boolean {
+        val lower = modelId.lowercase()
+        return listOf("gemma", "embedding", "aqa", "imagen", "veo", "tts")
+            .any { lower.contains(it) }
+    }
 }
