@@ -17,6 +17,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -108,13 +109,15 @@ fun AiSettingsScreen(
                     provider = provider,
                     isConfigured = provider in state.configured,
                     inputValue = state.keyInputs[provider].orEmpty(),
-                    availableModels = viewModel.catalog.availableModels(provider),
+                    availableModels = state.availableModels[provider].orEmpty(),
+                    isLoadingModels = provider in state.loadingModels,
                     selectedModel = state.selectedModel[provider],
                     connectionStatus = state.connectionStatus[provider] ?: ConnectionStatus.Untested,
                     onInputChange = { viewModel.onKeyInputChange(provider, it) },
                     onSaveKey = { viewModel.saveKey(provider) },
                     onClearKey = { viewModel.clearKey(provider) },
                     onModelSelected = { viewModel.onModelSelected(provider, it) },
+                    onRefreshModels = { viewModel.refreshModels(provider) },
                     onTestConnection = { viewModel.testConnection(provider) },
                 )
             }
@@ -128,12 +131,14 @@ private fun ProviderCard(
     isConfigured: Boolean,
     inputValue: String,
     availableModels: List<AiModel>,
+    isLoadingModels: Boolean,
     selectedModel: String?,
     connectionStatus: ConnectionStatus,
     onInputChange: (String) -> Unit,
     onSaveKey: () -> Unit,
     onClearKey: () -> Unit,
     onModelSelected: (String) -> Unit,
+    onRefreshModels: () -> Unit,
     onTestConnection: () -> Unit,
 ) {
     OutlinedCard(
@@ -187,29 +192,55 @@ private fun ProviderCard(
             }
 
             // The model selector, and everything below it, only makes sense once a key exists:
-            // there is nothing to select a model for otherwise. This is what keeps an unconfigured
-            // provider from showing models the person cannot yet use.
+            // there is nothing to select a model for otherwise, and the list is fetched using
+            // that key.
             if (isConfigured) {
-                Text(
-                    text = "Model",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = Spacing.xs),
-                )
-
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.padding(top = Spacing.xs),
                 ) {
-                    availableModels.forEach { model ->
-                        FilterChip(
-                            selected = model.id == selectedModel,
-                            onClick = { onModelSelected(model.id) },
-                            label = { Text(model.displayName) },
-                        )
+                    Text(
+                        text = "Model",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    IconButton(onClick = onRefreshModels, enabled = !isLoadingModels) {
+                        if (isLoadingModels) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Refresh model list",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (availableModels.isEmpty() && !isLoadingModels) {
+                    Text(
+                        text = "No models returned for this key.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                    ) {
+                        availableModels.forEach { model ->
+                            FilterChip(
+                                selected = model.id == selectedModel,
+                                onClick = { onModelSelected(model.id) },
+                                label = { Text(model.displayName) },
+                            )
+                        }
                     }
                 }
 
@@ -233,9 +264,9 @@ private fun ProviderCard(
 }
 
 /**
- * The good/not-good indicator requested for the model selector: a plain question mark before any
- * test has run, a spinner while one is in flight, a green check on success, or a red error icon
- * with the failure reason on a failure.
+ * The good/not-good indicator on the model selector: a question mark before any test has run, a
+ * spinner while one is in flight, a green check on success, or a red icon with the failure reason
+ * on a failure.
  */
 @Composable
 private fun ConnectionStatusIndicator(status: ConnectionStatus) {
