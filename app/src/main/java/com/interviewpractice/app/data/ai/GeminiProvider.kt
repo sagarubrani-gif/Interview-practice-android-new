@@ -2,6 +2,7 @@ package com.interviewpractice.app.data.ai
 
 import com.interviewpractice.app.core.common.AppError
 import com.interviewpractice.app.core.common.AppResult
+import com.interviewpractice.app.domain.ai.AiModel
 import com.interviewpractice.app.domain.ai.AiProvider
 import com.interviewpractice.app.domain.ai.AiProviderId
 import com.interviewpractice.app.domain.ai.ChatMessage
@@ -90,7 +91,7 @@ class GeminiProvider @Inject constructor(
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
                     if (!res.isSuccessful) {
-                        trySend(StreamEvent.Error(res.toAppError()))
+                        trySend(StreamEvent.Error(res.toProviderError()))
                         close()
                         return
                     }
@@ -151,13 +152,55 @@ class GeminiProvider @Inject constructor(
                     if (response.isSuccessful) {
                         AppResult.Success(Unit)
                     } else {
-                        AppResult.Failure(response.toAppError())
+                        AppResult.Failure(response.toProviderError())
                     }
                 }
             } catch (e: IOException) {
                 AppResult.Failure(AppError.Network(e))
             }
         }
+
+    override suspend fun listModels(apiKey: String): AppResult<List<AiModel>> =
+        withContext(Dispatchers.IO) {
+            val url = BASE_URL.toHttpUrl()
+                .newBuilder()
+                .addQueryParameter("key", apiKey)
+                .addQueryParameter("pageSize", "200")
+                .build()
+
+            val request = Request.Builder().url(url).get().build()
+
+            fetchModels(httpClient, request) { body ->
+                // Gemini ids arrive prefixed ("models/gemini-2.0-flash") but the generateContent
+                // URL needs them bare, so the prefix is stripped here rather than at call time.
+                parseModelArray(
+                    json = json,
+                    body = body,
+                    arrayKey = "models",
+                    idKey = "name",
+                    nameKey = "displayName",
+                    transformId = { it.removePrefix("models/") },
+                ).filter { model ->
+                    supportsGeneration(body, model.id)
+                }
+            }
+        }
+
+    /**
+     * Keeps only models that advertise `generateContent`. Gemini's catalogue also contains
+     * embedding and other non-chat models, which would fail if selected.
+     */
+    private fun supportsGeneration(body: String, modelId: String): Boolean = try {
+        val models = json.parseToJsonElement(body).jsonObject["models"]?.jsonArray
+        val entry = models?.firstOrNull { element ->
+            element.jsonObject["name"]?.jsonPrimitive?.content?.removePrefix("models/") == modelId
+        }
+        val methods = entry?.jsonObject?.get("supportedGenerationMethods")?.jsonArray
+        // Absent field: keep the model rather than hiding something that might work.
+        methods == null || methods.any { it.jsonPrimitive.content == "generateContent" }
+    } catch (e: SerializationException) {
+        true
+    }
 
     private fun parseDelta(payload: String): String? = try {
         val root = json.parseToJsonElement(payload).jsonObject
@@ -175,15 +218,6 @@ class GeminiProvider @Inject constructor(
             ?.content
     } catch (e: SerializationException) {
         null
-    }
-
-    private fun Response.toAppError(): AppError {
-        val bodyText = body?.string()
-        return when (code) {
-            401, 403 -> AppError.Unauthorized
-            429 -> AppError.RateLimited(retryAfterSeconds = header("Retry-After")?.toLongOrNull())
-            else -> AppError.Http(code, bodyText)
-        }
     }
 
     private fun List<ChatMessage>.toGeminiContents(): List<GeminiContent> {
