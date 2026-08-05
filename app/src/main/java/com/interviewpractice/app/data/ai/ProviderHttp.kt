@@ -14,21 +14,46 @@ import okhttp3.Request
 import okhttp3.Response
 
 // Shared helpers for the three provider implementations. Declared as top-level functions rather
-// than members of an object so call sites can import them directly — an extension with the same
+// than members of an object so call sites can import them directly - an extension with the same
 // name nested inside an object invites accidental self-recursion at the call site.
 
 /**
- * Maps an unsuccessful response onto an [AppError].
+ * Maps an unsuccessful response onto an [AppError], pulling out the provider's own error message
+ * where possible.
  *
- * 404 is called out explicitly because it is the signature of a retired or mistyped model id, and
- * it is easily mistaken for an auth failure when the message is generic.
+ * All three providers report failures as `{"error": {"message": "..."}}`, and that message is far
+ * more useful than the status code alone: a 404 might be a retired model, a malformed endpoint, or
+ * a key without access to that model, and only the body distinguishes them.
  */
-internal fun Response.toProviderError(): AppError {
+internal fun Response.toProviderError(json: Json? = null): AppError {
     val bodyText = body?.string()
+    val detail = json?.let { extractErrorMessage(it, bodyText) }
+
     return when (code) {
         401, 403 -> AppError.Unauthorized
-        429 -> AppError.RateLimited(retryAfterSeconds = header("Retry-After")?.toLongOrNull())
-        else -> AppError.Http(code, bodyText)
+        429 -> AppError.RateLimited(
+            retryAfterSeconds = header("Retry-After")?.toLongOrNull(),
+            detail = detail,
+        )
+        else -> AppError.Http(code, bodyText, detail)
+    }
+}
+
+/** Best-effort read of `error.message` from a provider error body. */
+internal fun extractErrorMessage(json: Json, body: String?): String? {
+    if (body.isNullOrBlank()) return null
+    return try {
+        json.parseToJsonElement(body)
+            .jsonObject["error"]
+            ?.jsonObject
+            ?.get("message")
+            ?.jsonPrimitive
+            ?.content
+            ?.takeIf { it.isNotBlank() }
+    } catch (e: SerializationException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
     }
 }
 
@@ -36,11 +61,12 @@ internal fun Response.toProviderError(): AppError {
 internal inline fun fetchModels(
     httpClient: OkHttpClient,
     request: Request,
+    json: Json,
     parse: (String) -> List<AiModel>,
 ): AppResult<List<AiModel>> = try {
     httpClient.newCall(request).execute().use { response ->
         if (!response.isSuccessful) {
-            AppResult.Failure(response.toProviderError())
+            AppResult.Failure(response.toProviderError(json))
         } else {
             val body = response.body?.string()
             if (body.isNullOrBlank()) {
@@ -96,7 +122,7 @@ internal fun parseModelArray(
  * Filters OpenAI's catalogue down to chat models.
  *
  * The /v1/models response includes embeddings, speech, image and moderation models, none of which
- * can serve a chat completion — offering them in the selector would only produce a confusing
+ * can serve a chat completion - offering them in the selector would only produce a confusing
  * failure when one was picked.
  */
 internal fun isLikelyChatModel(id: String): Boolean {
