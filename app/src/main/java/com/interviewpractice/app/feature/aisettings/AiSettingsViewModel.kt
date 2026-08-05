@@ -35,6 +35,7 @@ data class AiSettingsUiState(
     val keyInputs: Map<AiProviderId, String> = AiProviderId.entries.associateWith { "" },
     val configured: Set<AiProviderId> = emptySet(),
     val availableModels: Map<AiProviderId, List<AiModel>> = emptyMap(),
+    val recommendedIds: Map<AiProviderId, List<String>> = emptyMap(),
     val loadingModels: Set<AiProviderId> = emptySet(),
     val selectedModel: Map<AiProviderId, String> = emptyMap(),
     val connectionStatus: Map<AiProviderId, ConnectionStatus> = emptyMap(),
@@ -59,6 +60,7 @@ class AiSettingsViewModel @Inject constructor(
         AiSettingsUiState(
             configured = apiKeyStore.configuredProviders(),
             availableModels = AiProviderId.entries.associateWith { catalog.availableModels(it) },
+            recommendedIds = AiProviderId.entries.associateWith { catalog.recommendedIds(it) },
             selectedModel = AiProviderId.entries.associateWith { provider ->
                 modelSelectionStore.getSelectedModel(provider) ?: catalog.defaultModel(provider).id
             },
@@ -123,9 +125,11 @@ class AiSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val result = impl.listModels(apiKey)
             _uiState.update { state ->
-                val models = (result as? AppResult.Success)?.data?.takeIf { it.isNotEmpty() }
-                    ?: state.availableModels[provider]
-                    ?: catalog.availableModels(provider)
+                val fetched = (result as? AppResult.Success)?.data?.takeIf { it.isNotEmpty() }
+                val models = catalog.sortForDisplay(
+                    provider,
+                    fetched ?: state.availableModels[provider] ?: catalog.availableModels(provider),
+                )
 
                 // If the stored selection is no longer offered, fall back to the first model the
                 // provider actually reports. This is what stops a retired model id sitting in
@@ -190,16 +194,15 @@ class AiSettingsViewModel @Inject constructor(
     }
 
     /**
-     * Messages name the actual cause rather than defaulting to "check your key".
-     *
-     * A 404 here means the model id was rejected, not that the key is wrong — conflating the two
-     * sends people to regenerate a perfectly good key.
+     * Messages name the actual cause rather than defaulting to "check your key", and prefer the
+     * provider's own wording where there is any — a status code alone cannot distinguish a
+     * retired model from an exhausted quota.
      */
     private fun AppError.toTestMessage(model: String): String = when (this) {
         AppError.Unauthorized -> "Key was rejected"
-        is AppError.RateLimited -> "Rate limited, try again shortly"
-        is AppError.Http -> when (code) {
-            404 -> "Model \"$model\" not available for this key — pick another above"
+        is AppError.RateLimited -> detail ?: "Rate limited, try again shortly"
+        is AppError.Http -> detail ?: when (code) {
+            404 -> "Model \"$model\" not available for this key"
             else -> "Request failed (HTTP $code)"
         }
         is AppError.Network -> "No connection"
