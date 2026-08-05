@@ -2,6 +2,7 @@ package com.interviewpractice.app.data.ai
 
 import com.interviewpractice.app.core.common.AppError
 import com.interviewpractice.app.core.common.AppResult
+import com.interviewpractice.app.domain.ai.AiModel
 import com.interviewpractice.app.domain.ai.AiProvider
 import com.interviewpractice.app.domain.ai.AiProviderId
 import com.interviewpractice.app.domain.ai.ChatMessage
@@ -71,7 +72,7 @@ class OpenAiProvider @Inject constructor(
         )
 
         val request = Request.Builder()
-            .url(ENDPOINT)
+            .url(CHAT_ENDPOINT)
             .addHeader("Authorization", "Bearer ${config.apiKey}")
             .addHeader("Content-Type", "application/json")
             .post(requestBody.toRequestBody("application/json".toMediaType()))
@@ -139,7 +140,7 @@ class OpenAiProvider @Inject constructor(
                     ),
                 )
                 val request = Request.Builder()
-                    .url(ENDPOINT)
+                    .url(CHAT_ENDPOINT)
                     .addHeader("Authorization", "Bearer ${config.apiKey}")
                     .addHeader("Content-Type", "application/json")
                     .post(requestBody.toRequestBody("application/json".toMediaType()))
@@ -154,6 +155,27 @@ class OpenAiProvider @Inject constructor(
                 }
             } catch (e: IOException) {
                 AppResult.Failure(AppError.Network(e))
+            }
+        }
+
+    override suspend fun listModels(apiKey: String): AppResult<List<AiModel>> =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(MODELS_ENDPOINT)
+                .addHeader("Authorization", "Bearer $apiKey")
+                .get()
+                .build()
+
+            ProviderHttp.fetchModels(httpClient, request) { body ->
+                ProviderHttp.parseModelArray(
+                    json = json,
+                    body = body,
+                    arrayKey = "data",
+                    idKey = "id",
+                    // OpenAI's catalogue includes embeddings, speech and image models, none of
+                    // which can serve a chat completion.
+                    include = ProviderHttp::isLikelyChatModel,
+                ).sortedBy { it.id }
             }
         }
 
@@ -173,14 +195,7 @@ class OpenAiProvider @Inject constructor(
         null
     }
 
-    private fun Response.toAppError(): AppError {
-        val bodyText = body?.string()
-        return when (code) {
-            401, 403 -> AppError.Unauthorized
-            429 -> AppError.RateLimited(retryAfterSeconds = header("Retry-After")?.toLongOrNull())
-            else -> AppError.Http(code, bodyText)
-        }
-    }
+    private fun Response.toAppError(): AppError = with(ProviderHttp) { toAppError() }
 
     private fun ChatMessage.toOpenAiMessage() = OpenAiMessage(
         role = when (role) {
@@ -192,6 +207,7 @@ class OpenAiProvider @Inject constructor(
     )
 
     private companion object {
-        const val ENDPOINT = "https://api.openai.com/v1/chat/completions"
+        const val CHAT_ENDPOINT = "https://api.openai.com/v1/chat/completions"
+        const val MODELS_ENDPOINT = "https://api.openai.com/v1/models"
     }
 }
