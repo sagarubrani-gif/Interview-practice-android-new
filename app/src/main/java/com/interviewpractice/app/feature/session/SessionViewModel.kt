@@ -2,11 +2,12 @@ package com.interviewpractice.app.feature.session
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.interviewpractice.app.core.common.AppError
 import com.interviewpractice.app.data.voice.EcapaModelManager
 import com.interviewpractice.app.domain.ai.AiOrchestrator
+import com.interviewpractice.app.domain.ai.ImageAttachment
 import com.interviewpractice.app.domain.ai.InterviewPromptBuilder
 import com.interviewpractice.app.domain.ai.StreamEvent
-import com.interviewpractice.app.domain.interviewsetup.InterviewSetup
 import com.interviewpractice.app.domain.interviewsetup.InterviewSetupRepository
 import com.interviewpractice.app.domain.profile.ProfileRepository
 import com.interviewpractice.app.domain.profile.UserProfile
@@ -34,6 +35,7 @@ data class PendingAnswer(
     val answer: String = "",
     val isGenerating: Boolean = false,
     val error: String? = null,
+    val hasImage: Boolean = false,
 )
 
 /**
@@ -89,6 +91,9 @@ class SessionViewModel @Inject constructor(
 
     private var listeningJob: Job? = null
     private var generationJob: Job? = null
+
+    // Kept so "regenerate" can resend the same attachment rather than losing it.
+    private var pendingImages: List<ImageAttachment> = emptyList()
 
     init {
         _uiState.update { it.copy(hasAiProvider = orchestrator.hasAnyProviderConfigured()) }
@@ -152,7 +157,11 @@ class SessionViewModel @Inject constructor(
             event.text
         }
 
-        generate(question)
+        // A spoken question starts a fresh thread, so any previously pasted image no longer
+        // applies to it.
+        if (event.intent != UtteranceIntent.REFINEMENT) pendingImages = emptyList()
+
+        generate(question, pendingImages)
     }
 
     /**
@@ -162,8 +171,9 @@ class SessionViewModel @Inject constructor(
      * work: when the interviewer narrows a question mid-answer, continuing to stream the old
      * answer alongside the new one would interleave two different responses into the same view.
      */
-    private fun generate(question: String) {
+    private fun generate(question: String, images: List<ImageAttachment>) {
         generationJob?.cancel()
+        pendingImages = images
 
         if (!orchestrator.hasAnyProviderConfigured()) {
             _uiState.update {
@@ -171,6 +181,7 @@ class SessionViewModel @Inject constructor(
                     pendingAnswer = PendingAnswer(
                         question = question,
                         error = "Add an AI provider key in settings to get answers.",
+                        hasImage = images.isNotEmpty(),
                     ),
                     hasAiProvider = false,
                 )
@@ -179,7 +190,13 @@ class SessionViewModel @Inject constructor(
         }
 
         _uiState.update {
-            it.copy(pendingAnswer = PendingAnswer(question = question, isGenerating = true))
+            it.copy(
+                pendingAnswer = PendingAnswer(
+                    question = question,
+                    isGenerating = true,
+                    hasImage = images.isNotEmpty(),
+                ),
+            )
         }
 
         generationJob = viewModelScope.launch {
@@ -191,6 +208,7 @@ class SessionViewModel @Inject constructor(
                 setup = setup,
                 question = question,
                 recentTranscript = recentTranscriptLines(),
+                images = images,
             )
 
             orchestrator.streamCompletion(messages).collect { streamEvent ->
@@ -212,13 +230,26 @@ class SessionViewModel @Inject constructor(
                         state.copy(
                             pendingAnswer = pending.copy(
                                 isGenerating = false,
-                                error = "Could not generate an answer. Check your provider key.",
+                                error = streamEvent.error.toUserMessage(),
                             ),
                         )
                     }
                 }
             }
         }
+    }
+
+    /**
+     * Surfaces the provider's own explanation where there is one. "Could not generate an answer"
+     * is useless for diagnosing a retired model or an exhausted quota; the provider almost always
+     * says which it was.
+     */
+    private fun AppError.toUserMessage(): String = when (this) {
+        AppError.Unauthorized -> "Provider rejected the API key."
+        is AppError.RateLimited -> detail ?: "Rate limited. Wait a moment and try again."
+        is AppError.Http -> detail ?: "Provider returned HTTP $code."
+        is AppError.Network -> "No connection."
+        else -> "Could not generate an answer."
     }
 
     /**
@@ -231,17 +262,18 @@ class SessionViewModel @Inject constructor(
             .map { entry -> "${entry.speaker.name}: ${entry.text}" }
 
     /** Asks a typed or pasted question directly, bypassing speech. */
-    fun askManually(question: String) {
-        if (question.isBlank()) return
-        generate(question.trim())
+    fun askManually(question: String, images: List<ImageAttachment> = emptyList()) {
+        if (question.isBlank() && images.isEmpty()) return
+        generate(question.trim(), images)
     }
 
     fun regenerate() {
-        _uiState.value.pendingAnswer?.let { generate(it.question) }
+        _uiState.value.pendingAnswer?.let { generate(it.question, pendingImages) }
     }
 
     fun dismissAnswer() {
         generationJob?.cancel()
+        pendingImages = emptyList()
         _uiState.update { it.copy(pendingAnswer = null) }
     }
 
