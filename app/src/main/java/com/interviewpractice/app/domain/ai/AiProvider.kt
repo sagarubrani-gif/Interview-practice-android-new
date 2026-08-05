@@ -77,7 +77,18 @@ interface AiProvider {
     /**
      * A minimal, non-streaming call used only to validate that [config] actually works — the key
      * is accepted and the model id is valid. Used by the AI settings screen's "Test connection"
-     * action so a bad key surfaces immediately rather than on the first real practice session.
+     * action so a bad key or a retired model surfaces immediately rather than on the first real
+     * practice session.
      */
     suspend fun testConnection(config: ProviderConfig): AppResult<Unit>
+
+    /**
+     * Asks the provider which models this key can actually use.
+     *
+     * Fetched rather than hardcoded because a baked-in list goes stale silently and fails as an
+     * opaque HTTP 404 ("model not found") that looks like an auth problem. Providers retire model
+     * ids on their own schedule, so the only list guaranteed to be correct is the one the account
+     * reports right now.
+     */
+    suspend fun listModels(apiKey: String): AppResult<List<AiModel>>
 }
