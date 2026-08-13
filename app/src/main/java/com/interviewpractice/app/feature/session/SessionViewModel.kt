@@ -3,7 +3,6 @@ package com.interviewpractice.app.feature.session
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.interviewpractice.app.core.common.AppError
-import com.interviewpractice.app.data.voice.EcapaModelManager
 import com.interviewpractice.app.domain.ai.AiOrchestrator
 import com.interviewpractice.app.domain.ai.ImageAttachment
 import com.interviewpractice.app.domain.ai.InterviewPromptBuilder
@@ -11,11 +10,10 @@ import com.interviewpractice.app.domain.ai.StreamEvent
 import com.interviewpractice.app.domain.interviewsetup.InterviewSetupRepository
 import com.interviewpractice.app.domain.profile.ProfileRepository
 import com.interviewpractice.app.domain.profile.UserProfile
-import com.interviewpractice.app.domain.voice.ModelState
+import com.interviewpractice.app.domain.voice.LiveSpeechRecognizer
 import com.interviewpractice.app.domain.voice.PracticeSessionEngine
 import com.interviewpractice.app.domain.voice.SessionEvent
 import com.interviewpractice.app.domain.voice.SpeakerLabel
-import com.interviewpractice.app.domain.voice.SpeechModelManager
 import com.interviewpractice.app.domain.voice.TranscriptEntry
 import com.interviewpractice.app.domain.voice.UtteranceIntent
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -38,48 +36,22 @@ data class PendingAnswer(
     val hasImage: Boolean = false,
 )
 
-/**
- * Progress of the two on-device model downloads. Both are fetched on first use rather than
- * bundled, so the very first session has a one-time setup step that later ones do not.
- */
-data class ModelPreparation(
-    val speechModel: ModelState = ModelState.NotDownloaded,
-    val speakerModel: ModelState = ModelState.NotDownloaded,
-) {
-    val isReady: Boolean
-        get() = speechModel == ModelState.Ready && speakerModel == ModelState.Ready
-
-    val failure: String?
-        get() = (speechModel as? ModelState.Failed)?.message
-            ?: (speakerModel as? ModelState.Failed)?.message
-
-    val progressPercent: Int
-        get() = (percentOf(speechModel) + percentOf(speakerModel)) / 2
-
-    private fun percentOf(state: ModelState): Int = when (state) {
-        ModelState.Ready -> 100
-        ModelState.Unzipping -> 95
-        is ModelState.Downloading -> state.progressPercent
-        else -> 0
-    }
-}
-
 data class SessionUiState(
-    val preparation: ModelPreparation = ModelPreparation(),
     val isListening: Boolean = false,
     val detectedInterviewer: SpeakerLabel? = null,
     val speakerCount: Int = 0,
+    val partialText: String = "",
     val transcript: List<TranscriptEntry> = emptyList(),
     val pendingAnswer: PendingAnswer? = null,
     val hasAiProvider: Boolean = true,
+    val recognitionAvailable: Boolean = true,
     val errorMessage: String? = null,
 )
 
 @HiltViewModel
 class SessionViewModel @Inject constructor(
     private val engine: PracticeSessionEngine,
-    private val speechModelManager: SpeechModelManager,
-    private val speakerModelManager: EcapaModelManager,
+    private val speechRecognizer: LiveSpeechRecognizer,
     private val orchestrator: AiOrchestrator,
     private val promptBuilder: InterviewPromptBuilder,
     private val profileRepository: ProfileRepository,
@@ -96,24 +68,28 @@ class SessionViewModel @Inject constructor(
     private var pendingImages: List<ImageAttachment> = emptyList()
 
     init {
-        _uiState.update { it.copy(hasAiProvider = orchestrator.hasAnyProviderConfigured()) }
+        _uiState.update {
+            it.copy(
+                hasAiProvider = orchestrator.hasAnyProviderConfigured(),
+                recognitionAvailable = speechRecognizer.isAvailable(),
+            )
+        }
 
         viewModelScope.launch {
             combine(
-                speechModelManager.state,
-                speakerModelManager.state,
                 engine.isListening,
                 engine.detectedInterviewer,
                 engine.speakerCount,
-            ) { speech, speaker, listening, interviewer, count ->
-                Snapshot(ModelPreparation(speech, speaker), listening, interviewer, count)
+                engine.partialText,
+            ) { listening, interviewer, count, partial ->
+                Snapshot(listening, interviewer, count, partial)
             }.collect { snapshot ->
                 _uiState.update {
                     it.copy(
-                        preparation = snapshot.preparation,
                         isListening = snapshot.isListening,
                         detectedInterviewer = snapshot.interviewer,
                         speakerCount = snapshot.speakerCount,
+                        partialText = snapshot.partialText,
                     )
                 }
             }
@@ -125,10 +101,10 @@ class SessionViewModel @Inject constructor(
     }
 
     private data class Snapshot(
-        val preparation: ModelPreparation,
         val isListening: Boolean,
         val interviewer: SpeakerLabel?,
         val speakerCount: Int,
+        val partialText: String,
     )
 
     private fun onEvent(event: SessionEvent) {
@@ -277,22 +253,17 @@ class SessionViewModel @Inject constructor(
         _uiState.update { it.copy(pendingAnswer = null) }
     }
 
-    fun prepareModels() {
-        viewModelScope.launch {
-            speechModelManager.ensureModelReady()
-            speakerModelManager.ensureModelReady()
-        }
-    }
-
     fun startListening() {
         if (listeningJob?.isActive == true) return
-        listeningJob = viewModelScope.launch { engine.start() }
+        // Null language tag: follow the device language, which is what allows mixed Hindi and
+        // English without the user picking one up front.
+        listeningJob = viewModelScope.launch { engine.start(languageTag = null) }
     }
 
     /**
-     * Cancels the capture coroutine, which releases the microphone via the capture source's
-     * `finally` block. A leaked recorder holds the mic open system-wide, so stopping must always
-     * go through cancellation rather than a flag the loop checks.
+     * Cancels the recognition coroutine, which destroys the underlying SpeechRecognizer via the
+     * flow's awaitClose block. A leaked recogniser holds the microphone, so stopping must always
+     * go through cancellation.
      */
     fun stopListening() {
         listeningJob?.cancel()
