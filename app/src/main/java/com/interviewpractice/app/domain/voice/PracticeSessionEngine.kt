@@ -19,13 +19,12 @@ sealed interface SessionEvent {
 }
 
 /**
- * Drives a live practice session: one microphone stream fanned out to transcription and speaker
- * detection, emitting labelled transcript entries and flagging which of them are questions worth
- * answering.
+ * Drives a live practice session: continuous speech recognition, speaker attribution, and
+ * detection of which utterances are questions worth answering.
  *
- * Fully automatic. There is no enrolment step and no manual role control: speakers are discovered
- * as they talk, and whoever is asking the questions is treated as the interviewer, continuously
- * re-evaluated so a mid-session swap is picked up without anyone pressing anything.
+ * Fully automatic. There is no enrolment step and no manual role control: whoever is asking the
+ * questions is treated as the interviewer, continuously re-evaluated so a mid-session swap is
+ * picked up without anyone pressing anything.
  */
 interface PracticeSessionEngine {
 
@@ -36,9 +35,17 @@ interface PracticeSessionEngine {
     /** Whoever is currently asking the questions, or null before anyone has asked one. */
     val detectedInterviewer: StateFlow<SpeakerLabel?>
 
-    /** How many distinct voices have been heard so far (0, 1 or 2). */
+    /** How many distinct speakers have been attributed so far (0, 1 or 2). */
     val speakerCount: StateFlow<Int>
 
-    /** Starts listening. Collects until the calling coroutine is cancelled. */
-    suspend fun start()
+    /** Interim recognition text, updated live while someone is speaking. */
+    val partialText: StateFlow<String>
+
+    /**
+     * Starts listening. Collects until the calling coroutine is cancelled.
+     *
+     * @param languageTag BCP-47 tag such as "hi-IN", or null to follow the device language —
+     *   which is what allows mixed Hindi and English without an explicit choice.
+     */
+    suspend fun start(languageTag: String? = null)
 }
