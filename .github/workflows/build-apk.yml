@@ -62,15 +62,24 @@ jobs:
 
           exit "$status"
 
+      # Build logs are only useful while debugging the run that produced them, so they expire
+      # quickly. They are small, but every retained artifact counts against the same quota.
       - name: Upload build log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
           path: /tmp/build.log
+          retention-days: 3
 
+      # An APK is ~30 MB and one is produced per push. Without a retention limit these accumulate
+      # until they exhaust the account's artifact storage quota, at which point every subsequent
+      # upload fails even though the build itself succeeded. Seven days is long enough to install
+      # and test a build, and short enough that old ones clear themselves.
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: interview-practice-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+          overwrite: true
