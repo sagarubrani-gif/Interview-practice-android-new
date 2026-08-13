@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -15,7 +17,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -61,6 +62,7 @@ class PlatformSpeechRecognizer @Inject constructor(
         }
 
         val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+        val handler = Handler(Looper.getMainLooper())
         var utteranceStart = System.currentTimeMillis()
         var restarting = false
 
@@ -79,9 +81,25 @@ class PlatformSpeechRecognizer @Inject constructor(
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
             }
 
-            // Prefer on-device recognition where the device supports it, but do not require it -
-            // requiring it silently fails on phones without the offline model installed.
+            // Prefer the online recogniser: it is materially more accurate, and notably better at
+            // Hindi and at code-switching between Hindi and English, than the offline model.
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+        }
+
+        fun restart(delayMillis: Long = 0) {
+            if (restarting) return
+            restarting = true
+
+            // Posting rather than calling directly: startListening() from inside a recogniser
+            // callback is ignored, because the recogniser has not finished tearing down the
+            // previous session yet.
+            handler.postDelayed({
+                runCatching {
+                    recognizer.cancel()
+                    recognizer.startListening(buildIntent())
+                }
+                restarting = false
+            }, delayMillis.coerceAtLeast(RESTART_DELAY_MILLIS))
         }
 
         val listener = object : RecognitionListener {
@@ -162,22 +180,6 @@ class PlatformSpeechRecognizer @Inject constructor(
                 }
             }
 
-            private fun restart(delayMillis: Long = 0) {
-                if (restarting) return
-                restarting = true
-
-                // Posting rather than calling directly: startListening() from inside a recogniser
-                // callback is ignored, because the recogniser has not finished tearing down the
-                // previous session yet.
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    runCatching {
-                        recognizer.cancel()
-                        recognizer.startListening(buildIntent())
-                    }
-                    restarting = false
-                }, delayMillis.coerceAtLeast(RESTART_DELAY_MILLIS))
-            }
-
             override fun onEndOfSpeech() = Unit
             override fun onRmsChanged(rmsdB: Float) = Unit
             override fun onBufferReceived(buffer: ByteArray?) = Unit
@@ -188,6 +190,7 @@ class PlatformSpeechRecognizer @Inject constructor(
         recognizer.startListening(buildIntent())
 
         awaitClose {
+            handler.removeCallbacksAndMessages(null)
             runCatching {
                 recognizer.stopListening()
                 recognizer.destroy()
