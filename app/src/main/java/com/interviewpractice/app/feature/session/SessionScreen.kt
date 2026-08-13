@@ -38,7 +38,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
@@ -57,6 +56,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -71,12 +71,8 @@ import com.interviewpractice.app.domain.voice.TranscriptEntry
  * recording indicator, and a text input for asking directly.
  *
  * There is no role control by design — the interviewer is inferred from who is asking the
- * questions, so trading places mid-session needs no interaction. The banner reports what was
- * detected rather than offering a choice.
- *
- * The recording indicator is not decoration: ARCHITECTURE.md treats it as a standing constraint,
- * because continuous capture of a two-person conversation has to be visibly obvious to both people
- * for the whole time it is happening.
+ * questions. Speakers are attributed by turn-taking rather than voice, so labels are approximate;
+ * see ADR-010 in ARCHITECTURE.md for that trade-off.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,8 +84,6 @@ fun SessionScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
-
-    LaunchedEffect(Unit) { viewModel.prepareModels() }
 
     LaunchedEffect(state.errorMessage) {
         state.errorMessage?.let { message ->
@@ -136,9 +130,16 @@ fun SessionScreen(
                 .padding(horizontal = Spacing.md),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
-            if (!state.preparation.isReady) {
-                ModelPreparationCard(state.preparation)
-                return@Column
+            if (!state.recognitionAvailable) {
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Speech recognition is not available on this device. You can " +
+                            "still type questions below.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(Spacing.md),
+                    )
+                }
             }
 
             DetectionBanner(
@@ -162,11 +163,10 @@ fun SessionScreen(
             }
 
             Box(modifier = Modifier.weight(1f)) {
-                if (state.transcript.isEmpty()) {
+                if (state.transcript.isEmpty() && state.partialText.isBlank()) {
                     Text(
                         text = if (state.isListening) {
-                            "Listening… just start talking. The app works out who is who and " +
-                                "who is asking the questions."
+                            "Listening… just start talking."
                         } else {
                             "Start listening, or type a question below."
                         },
@@ -187,12 +187,25 @@ fun SessionScreen(
                 }
             }
 
+            // Live interim text, so the user can see recognition is actually working rather than
+            // waiting for a whole utterance to finish before anything appears.
+            if (state.partialText.isNotBlank()) {
+                Text(
+                    text = state.partialText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontStyle = FontStyle.Italic,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = Spacing.xs),
+                )
+            }
+
             SessionInputBar(onSubmit = viewModel::askManually)
 
             Button(
                 onClick = {
                     if (state.isListening) viewModel.stopListening() else viewModel.startListening()
                 },
+                enabled = state.recognitionAvailable,
                 shape = MaterialTheme.shapes.medium,
                 colors = if (state.isListening) {
                     ButtonDefaults.buttonColors(
@@ -273,7 +286,7 @@ private fun AnswerCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Question",
+                    text = if (pending.hasImage) "Question (with image)" else "Question",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -350,48 +363,6 @@ private fun AnswerCard(
     }
 }
 
-@Composable
-private fun ModelPreparationCard(preparation: ModelPreparation) {
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(Spacing.lg),
-            verticalArrangement = Arrangement.spacedBy(Spacing.md),
-        ) {
-            Text("Preparing speech models", style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = "A one-time download of about 65 MB. Everything runs on this device — " +
-                    "no audio is ever uploaded.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            val failure = preparation.failure
-            if (failure != null) {
-                Text(
-                    text = failure,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            } else {
-                LinearProgressIndicator(
-                    progress = { preparation.progressPercent / 100f },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = "${preparation.progressPercent}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
 /** Reports what the app has worked out so far. Read-only — detection is automatic. */
 @Composable
 private fun DetectionBanner(
@@ -403,9 +374,9 @@ private fun DetectionBanner(
 
     val message = when {
         interviewer != null -> "${interviewer.displayName()} is asking the questions"
-        speakerCount >= 2 -> "Two voices detected — waiting for a question"
-        speakerCount == 1 -> "One voice so far…"
-        else -> "Listening for voices…"
+        speakerCount >= 2 -> "Two speakers detected — waiting for a question"
+        speakerCount == 1 -> "One speaker so far…"
+        else -> "Listening…"
     }
 
     Text(
