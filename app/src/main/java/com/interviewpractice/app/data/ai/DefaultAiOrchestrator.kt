@@ -91,8 +91,19 @@ class DefaultAiOrchestrator @Inject constructor(
         lastError?.let { emit(it) }
     }
 
+    /**
+     * Whether a failure on one provider should be treated as "try the next configured provider"
+     * rather than "give up entirely".
+     *
+     * [AppError.Unauthorized] is included deliberately: it used to stop the whole request, which
+     * meant one bad or placeholder key ahead of a perfectly working one (in [PRIORITY_ORDER])
+     * made every practice session fail with "provider rejected the API key" even though a working
+     * key was configured. A misconfigured credential should be skipped past, the same as a
+     * temporary outage - the person can still find out about it via "Test connection" in settings,
+     * which tests one provider in isolation rather than through the fallback chain.
+     */
     private fun isRetryable(error: AppError): Boolean = when (error) {
-        is AppError.Network, is AppError.RateLimited -> true
+        is AppError.Network, is AppError.RateLimited, AppError.Unauthorized -> true
         is AppError.Http -> error.code >= 500
         else -> false
     }
