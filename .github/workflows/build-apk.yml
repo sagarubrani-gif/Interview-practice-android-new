@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -62,8 +65,9 @@ jobs:
 
           exit "$status"
 
-      # Build logs are only useful while debugging the run that produced them, so they expire
-      # quickly. They are small, but every retained artifact counts against the same quota.
+      # Kept small and short-lived. Only relevant for debugging the run that produced it, and
+      # Actions artifact storage is a limited, shared quota - see the APK release step below for
+      # why the APK itself no longer goes through this path at all.
       - name: Upload build log
         if: failure()
         uses: actions/upload-artifact@v4
@@ -72,14 +76,19 @@ jobs:
           path: /tmp/build.log
           retention-days: 3
 
-      # An APK is ~30 MB and one is produced per push. Without a retention limit these accumulate
-      # until they exhaust the account's artifact storage quota, at which point every subsequent
-      # upload fails even though the build itself succeeded. Seven days is long enough to install
-      # and test a build, and short enough that old ones clear themselves.
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      # Published as a GitHub Release asset rather than an Actions artifact. Release assets are
+      # billed against the repository's normal storage, not the separate (and, on the free tier,
+      # much smaller) Actions artifact quota - which is exactly the quota that filled up and
+      # started failing every build here. The tag is fixed and overwritten on every push, rather
+      # than one release per build, so this does not just relocate the same accumulation problem.
+      - name: Publish APK to latest-debug release
+        uses: softprops/action-gh-release@v2
         with:
-          name: interview-practice-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 7
-          overwrite: true
+          tag_name: latest-debug
+          name: Latest debug build
+          body: |
+            Automatically updated on every push to `main`.
+            Commit: ${{ github.sha }}
+            Run: ${{ github.run_number }}
+          prerelease: true
+          files: app/build/outputs/apk/debug/app-debug.apk
