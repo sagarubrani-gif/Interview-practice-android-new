@@ -16,6 +16,7 @@ import androidx.navigation.compose.rememberNavController
 import com.interviewpractice.app.core.ui.findActivity
 import com.interviewpractice.app.feature.aisettings.AiSettingsScreen
 import com.interviewpractice.app.feature.auth.AuthScreen
+import com.interviewpractice.app.feature.clipboard.ClipboardScreen
 import com.interviewpractice.app.feature.home.HomeScreen
 import com.interviewpractice.app.feature.interviewsetup.InterviewSetupScreen
 import com.interviewpractice.app.feature.profile.ProfileScreen
@@ -34,6 +35,7 @@ object Route {
     const val PROFILE_EDIT = "profile_edit"
     const val INTERVIEW_SETUP = "interview_setup"
     const val AI_SETTINGS = "ai_settings"
+    const val CLIPBOARD = "clipboard"
 
     // Practice session flow: consent, then straight into the session. There is no enrolment step
     // -- speakers are discovered automatically as they talk.
@@ -47,6 +49,7 @@ private val FORWARD_ONLY_ROUTES = setOf(
     Route.PROFILE_EDIT,
     Route.INTERVIEW_SETUP,
     Route.AI_SETTINGS,
+    Route.CLIPBOARD,
     Route.VOICE_CONSENT,
     Route.PRACTICE_SESSION,
 )
@@ -121,6 +124,10 @@ fun InterviewPracticeNavHost(
             AiSettingsScreen(onBack = { navController.popBackStack() })
         }
 
+        composable(Route.CLIPBOARD) {
+            ClipboardScreen(onBack = { navController.popBackStack() })
+        }
+
         composable(Route.VOICE_CONSENT) {
             VoiceConsentScreen(
                 onConsentGranted = {
@@ -147,6 +154,7 @@ fun InterviewPracticeNavHost(
                 onEditProfile = { navController.navigate(Route.PROFILE_EDIT) },
                 onOpenInterviewSetup = { navController.navigate(Route.INTERVIEW_SETUP) },
                 onOpenAiSettings = { navController.navigate(Route.AI_SETTINGS) },
+                onOpenClipboard = { navController.navigate(Route.CLIPBOARD) },
                 onSignOut = { sessionGateViewModel.signOut(context.findActivity()) },
             )
         }
