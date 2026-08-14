@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Person
@@ -43,6 +44,7 @@ fun HomeScreen(
     onEditProfile: () -> Unit = {},
     onOpenInterviewSetup: () -> Unit = {},
     onOpenAiSettings: () -> Unit = {},
+    onOpenClipboard: () -> Unit = {},
     onSignOut: () -> Unit = {},
 ) {
     Scaffold(
@@ -56,6 +58,12 @@ fun HomeScreen(
                     )
                 },
                 actions = {
+                    IconButton(onClick = onOpenClipboard) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentPaste,
+                            contentDescription = "From your laptop",
+                        )
+                    }
                     IconButton(onClick = onOpenAiSettings) {
                         Icon(
                             imageVector = Icons.Outlined.Key,
