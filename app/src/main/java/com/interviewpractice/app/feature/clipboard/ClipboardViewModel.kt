@@ -2,7 +2,10 @@ package com.interviewpractice.app.feature.clipboard
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.interviewpractice.app.data.clipboard.AutoCopyPreference
+import com.interviewpractice.app.data.clipboard.ClipboardWriter
 import com.interviewpractice.app.domain.clipboard.ClipItem
+import com.interviewpractice.app.domain.clipboard.ClipKind
 import com.interviewpractice.app.domain.clipboard.ClipboardRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -15,14 +18,19 @@ import kotlinx.coroutines.launch
 data class ClipboardUiState(
     val clips: List<ClipItem> = emptyList(),
     val copiedClipId: String? = null,
+    val autoCopyEnabled: Boolean = false,
 )
 
 @HiltViewModel
 class ClipboardViewModel @Inject constructor(
     private val repository: ClipboardRepository,
+    private val clipboardWriter: ClipboardWriter,
+    private val autoCopyPreference: AutoCopyPreference,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ClipboardUiState())
+    private val _uiState = MutableStateFlow(
+        ClipboardUiState(autoCopyEnabled = autoCopyPreference.isEnabled()),
+    )
     val uiState: StateFlow<ClipboardUiState> = _uiState.asStateFlow()
 
     init {
@@ -33,9 +41,28 @@ class ClipboardViewModel @Inject constructor(
         }
     }
 
-    /** Marks a clip as read locally (for the copy-confirmation checkmark) without removing it. */
-    fun markCopied(clipId: String) {
-        _uiState.update { it.copy(copiedClipId = clipId) }
+    /**
+     * Copies one clip into this device's own clipboard on demand — the manual counterpart to
+     * what the background service does automatically when auto-copy is on. Works for both text
+     * and images; see [ClipboardWriter] for why an image needs a real file underneath it rather
+     * than being copied as raw bytes.
+     */
+    fun copy(clip: ClipItem) {
+        val succeeded = when (clip.kind) {
+            ClipKind.TEXT -> clipboardWriter.writeText(clip.content)
+            ClipKind.IMAGE -> clipboardWriter.writeImage(clip.content, clip.mimeType)
+        }
+        if (succeeded) _uiState.update { it.copy(copiedClipId = clip.id) }
+    }
+
+    /**
+     * Persists the preference immediately so it survives process death, but does not start or
+     * stop the service itself — starting a foreground service needs a notification permission
+     * check first on API 33+, which only the screen (with access to an Activity) can run.
+     */
+    fun setAutoCopyPreference(enabled: Boolean) {
+        autoCopyPreference.setEnabled(enabled)
+        _uiState.update { it.copy(autoCopyEnabled = enabled) }
     }
 
     /**
