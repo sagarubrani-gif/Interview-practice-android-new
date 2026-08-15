@@ -1,7 +1,10 @@
 package com.interviewpractice.app.feature.clipboard
 
-import android.graphics.BitmapFactory
-import android.util.Base64
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -38,19 +42,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.interviewpractice.app.core.designsystem.Spacing
+import com.interviewpractice.app.data.clipboard.AutoClipboardSyncService
 import com.interviewpractice.app.domain.clipboard.ClipItem
 import com.interviewpractice.app.domain.clipboard.ClipKind
+import android.graphics.BitmapFactory
+import android.util.Base64
 
 /**
  * Clips sent from the Chrome extension on the laptop, newest at the bottom.
  *
  * Each clip is copied into this device's own clipboard with one tap, then dismissed separately —
- * see [ClipboardViewModel.dismiss] for why those are not the same action.
+ * see [ClipboardViewModel.dismiss] for why those are not the same action. The switch at the top
+ * turns on [AutoClipboardSyncService], which does the same copy automatically in the background
+ * without needing this screen open at all.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,6 +71,20 @@ fun ClipboardScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
+
+    // Android 13+ requires this permission before a foreground service's notification will
+    // actually show. The service can technically still run without it, but a foreground service
+    // with no visible notification looks like a bug (and Android may kill it sooner), so the
+    // toggle is gated on this being granted rather than firing the service regardless.
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            viewModel.setAutoCopyPreference(true)
+            AutoClipboardSyncService.start(context)
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -81,56 +106,94 @@ fun ClipboardScreen(
             )
         },
     ) { innerPadding ->
-        if (state.clips.isEmpty()) {
-            Column(
+        Column(modifier = Modifier.padding(innerPadding)) {
+            AutoCopyRow(
+                enabled = state.autoCopyEnabled,
+                onToggle = { wantsEnabled ->
+                    if (!wantsEnabled) {
+                        viewModel.setAutoCopyPreference(false)
+                        AutoClipboardSyncService.stop(context)
+                        return@AutoCopyRow
+                    }
+
+                    val hasPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+
+                    if (hasPermission) {
+                        viewModel.setAutoCopyPreference(true)
+                        AutoClipboardSyncService.start(context)
+                    } else {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                },
+            )
+
+            if (state.clips.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(Spacing.lg),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Inbox,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(40.dp),
+                    )
+                    Text(
+                        text = "Nothing sent yet. Copy something on your laptop with the " +
+                            "Chrome extension and it will show up here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = Spacing.sm),
+                    )
+                }
+                return@Column
+            }
+
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(Spacing.lg),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(horizontal = Spacing.md),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm),
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Inbox,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(40.dp),
-                )
-                Text(
-                    text = "Nothing sent yet. Copy something on your laptop with the " +
-                        "Chrome extension and it will show up here.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = Spacing.sm),
-                )
+                items(state.clips, key = { it.id }) { clip ->
+                    ClipCard(
+                        clip = clip,
+                        isCopied = clip.id == state.copiedClipId,
+                        onCopy = { viewModel.copy(clip) },
+                        onDismiss = { viewModel.dismiss(clip.id) },
+                    )
+                }
             }
-            return@Scaffold
         }
+    }
+}
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = Spacing.md),
-            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-        ) {
-            items(state.clips, key = { it.id }) { clip ->
-                ClipCard(
-                    clip = clip,
-                    isCopied = clip.id == state.copiedClipId,
-                    onCopy = {
-                        if (clip.kind == ClipKind.TEXT) {
-                            clipboardManager.setText(AnnotatedString(clip.content))
-                        }
-                        // Images are shown inline for viewing (e.g. reading text off a
-                        // screenshot); Compose's ClipboardManager only carries text, so there is
-                        // no system-clipboard equivalent to copy an image into here.
-                        viewModel.markCopied(clip.id)
-                    },
-                    onDismiss = { viewModel.dismiss(clip.id) },
-                )
-            }
+@Composable
+private fun AutoCopyRow(enabled: Boolean, onToggle: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Auto-copy in background", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "Copies new clips to this phone's clipboard as soon as they arrive, " +
+                    "even with the app closed. Shows a persistent notification while on.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
+        Switch(checked = enabled, onCheckedChange = onToggle)
     }
 }
 
@@ -162,18 +225,20 @@ private fun ClipCard(
                     .padding(top = Spacing.sm),
                 horizontalArrangement = Arrangement.End,
             ) {
-                if (clip.kind == ClipKind.TEXT) {
-                    IconButton(onClick = onCopy) {
-                        Icon(
-                            imageVector = if (isCopied) {
-                                Icons.Outlined.CheckCircle
-                            } else {
-                                Icons.Outlined.ContentCopy
-                            },
-                            contentDescription = "Copy",
-                            tint = if (isCopied) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                IconButton(onClick = onCopy) {
+                    Icon(
+                        imageVector = if (isCopied) {
+                            Icons.Outlined.CheckCircle
+                        } else {
+                            Icons.Outlined.ContentCopy
+                        },
+                        contentDescription = if (clip.kind == ClipKind.IMAGE) {
+                            "Copy image"
+                        } else {
+                            "Copy text"
+                        },
+                        tint = if (isCopied) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(
