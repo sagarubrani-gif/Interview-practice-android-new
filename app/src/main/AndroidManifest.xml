@@ -5,6 +5,14 @@
     <!-- Practice-session audio capture: see the on-device voice pipeline in ARCHITECTURE.md. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Background clipboard sync: keeps polling Firestore for laptop clips while the app is not
+         in the foreground. FOREGROUND_SERVICE_DATA_SYNC is required from API 34 onward for any
+         foreground service whose type is "dataSync"; POST_NOTIFICATIONS is required from API 33
+         to actually show the persistent notification a foreground service must display. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:name=".InterviewPracticeApp"
         android:allowBackup="false"
@@ -24,6 +32,26 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".data.clipboard.AutoClipboardSyncService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Lets an image decoded from a Firestore clip be exposed to the system clipboard as a
+             content:// URI. Android's clipboard has no way to carry raw image bytes directly \u2014
+             ClipData.newUri is the only path for an image, and that URI has to come from a
+             ContentProvider the receiving app (including this one's own chat paste) is granted
+             temporary read access to, which is exactly what FileProvider does. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>
